@@ -376,6 +376,8 @@ pub async fn play_logo<T>(font: &Font, touch: &mut TouchControls, skip: bool, mu
 
         // 띠까지 빨강 (남는 곳도 빨간색)
         clear_background(LOGO_RED);
+        super::web::set_page_color(LOGO_RED, LOGO_RED);
+        super::web::flush_page_color();
         letterbox.look_at(0.0);
         let text = TextPainter::new(font, letterbox.scale);
         match intro.stage() {

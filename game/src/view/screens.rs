@@ -208,14 +208,18 @@ fn draw_wood_box(r: Rect, d: f32) {
 /// 화면 양옆(또는 위아래)의 남는 띠를 장면에 맞춰 이어 칠한다: 하늘·바다·땅 색을 가장자리에서 늘린다.
 /// 창 전체를 기본 카메라(창 좌표)로 칠하고 나서 게임 그림이 가운데를 덮는다. 규칙·터치 좌표와 상관없다.
 fn draw_side_fill(look: &SkyLook, ground_y: f32, camera_x: f32) {
+    let sea = places::sea_visible(camera_x);
+    let sky = sky::edge_column(look, ground_y, sea);
+    // 캔버스가 못 덮는 곳(아이폰 홈 화면 앱 아래)과 상태줄: 위는 하늘 맨 위, 아래는 땅 맨 아래 색
+    // 땅 맨 아래 색은 왼쪽 → 오른쪽으로 변해서, 한 가지 색만 쓸 수 있는 웹 배경에는 가운데 값을 넣는다
+    let bottom = mix(places::edge_ground(look, camera_x)[2], places::edge_ground(look, camera_x + VIRTUAL_WIDTH)[2], 0.5);
+    super::web::set_page_color(sky[0].1, bottom);
     let lb = Letterbox::current();
     if lb.offset.x < 0.5 && lb.offset.y < 0.5 {
         return;
     }
     lb.end();
     let (sw, sh) = (screen_width(), screen_height());
-    let sea = places::sea_visible(camera_x);
-    let sky = sky::edge_column(look, ground_y, sea);
     let lip = ground_y + places::GROUND_LIP;
     let to_window = |y: f32| lb.offset.y + y * lb.scale;
     // 땅 색은 왼쪽 가장자리 → 오른쪽 가장자리로 가로로 서서히 섞는다 (세로로 긴 창에서 가운데 줄이 안 보이게)

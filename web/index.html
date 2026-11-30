@@ -10,7 +10,7 @@
     <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
     <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
     <link rel="manifest" href="manifest.webmanifest">
-    <meta name="theme-color" content="#87cefa">
+    <meta name="theme-color" content="#ff0000">
     <!-- 홈 화면 앱으로 열면 주소줄 없이 꽉 차게 (아이폰은 manifest의 display를 늦게 읽어서 옛 방식 meta도 둔다) -->
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
@@ -44,7 +44,8 @@
             position: fixed;
             top: 0;
             left: 0;
-            background: #87cefa;
+            /* 첫 화면(로딩·로고)이 빨강이라 처음 값도 빨강. 그 뒤에는 게임이 page_color()로 장면 색을 넣는다. */
+            background: #ff0000;
             touch-action: none;
             overscroll-behavior: none;
             -webkit-user-select: none;
@@ -305,6 +306,16 @@
             var el = document.getElementById("loading");
             if (el) el.remove();
         };
+        // 지금 장면의 색 (game/src/view/web.rs, 바뀔 때만 부른다). 값은 0xRRGGBB.
+        // bottom: 캔버스가 못 덮는 곳(html·body 배경), top: 위 상태줄·주소창 색(theme-color).
+        importObject.env.page_color = function (top, bottom) {
+            function css(v) { return "#" + (v & 0xffffff).toString(16).padStart(6, "0"); }
+            document.documentElement.style.backgroundColor = css(bottom);
+            document.body.style.backgroundColor = css(bottom);
+            canvasEl.style.backgroundColor = css(bottom);
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute("content", css(top));
+        };
         // 타이틀 구석에 보이는 버전 (game/src/view/web.rs). window.GAME_VERSION은 deploy/build.sh가
         // dist/index.html에만 넣는다. 없으면 -1을 돌려줘서 게임이 버전을 안 그린다.
         importObject.env.game_version_byte = function (i) {
@@ -438,13 +449,21 @@
             return extra > 0 && extra <= 80 ? full + "px" : "";
         }
         window.standaloneFillHeight = standaloneFillHeight;
+        // 아이폰 실물(2026-11-30): 캔버스만 늘리면 늘어난 아랫부분이 안 그려졌다. 그래서 html·body도 같이 늘린다.
+        // 그래도 잘리는 폰은 아래 page_color()가 남는 곳을 장면 색으로 칠한다.
+        var filledHeight = "";
         function fillSafeArea() {
             var standalone = false;
             try {
                 standalone = navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
             } catch (e) {}
             var h = standaloneFillHeight(standalone, screen.width, screen.height, window.innerWidth, window.innerHeight);
+            // 늘린 덕에 innerHeight 자체가 전체 높이가 되면 h가 ""가 된다: 그때 되돌리면 늘었다 줄었다 반복하므로 그대로 둔다
+            if (!h && filledHeight === window.innerHeight + "px") return;
+            filledHeight = h;
             canvasEl.style.height = h;
+            document.documentElement.style.height = h;
+            document.body.style.height = h;
             var loadingEl = document.getElementById("loading");
             if (loadingEl) loadingEl.style.height = h;
         }

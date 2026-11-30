@@ -905,7 +905,9 @@ async fn main() {
         if rotate_hint {
             // 창 전체(띠 포함)를 덮는다. 글자 크기는 창(CSS) 픽셀 기준이라 dpi 붓을 쓴다.
             draw_rotate_hint(&TextPainter::new(&assets.font, screen_dpi_scale()), sw, sh);
+            view::web::set_page_color(view::touch::ROTATE_HINT_COLOR, view::touch::ROTATE_HINT_COLOR);
         }
+        view::web::flush_page_color();
         if first_frame {
             // 첫 그림을 그렸으니 웹페이지의 "Now Loading..." 화면을 치운다.
             view::web::hide_loading_screen();

@@ -454,10 +454,13 @@ fn draw_phone(center: Vec2, size: Vec2, line: f32) {
     draw_circle(dot.x, dot.y, line * 0.8, WHITE);
 }
 
+/// 안내 화면 바탕색. 비치지 않게(알파 1) 해야 캔버스가 못 덮는 곳(웹페이지 배경)과 똑같은 색이 된다.
+pub const ROTATE_HINT_COLOR: Color = Color::new(0.10, 0.13, 0.32, 1.0);
+
 /// "가로로 돌려 주세요" 안내. 창 좌표(기본 카메라)로 화면 전체에 그린다.
 /// `text`는 창 1픽셀 = 크기 1로 만든 붓 (TextPainter::new(font, dpi)).
 pub fn draw_rotate_hint(text: &TextPainter, width: f32, height: f32) {
-    draw_rectangle(0.0, 0.0, width, height, Color::new(0.10, 0.13, 0.32, 0.88));
+    draw_rectangle(0.0, 0.0, width, height, ROTATE_HINT_COLOR);
     let s = width.min(height) / 400.0;
     let c = vec2(width / 2.0, height * 0.42);
     let line = (4.0 * s).max(2.0);

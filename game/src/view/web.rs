@@ -26,6 +26,42 @@ extern "C" {
     fn qa_mode_on() -> i32;
     /// 주소가 `?qa=tutorial`이면 1 (시험용인데 튜토리얼 말풍선은 보고 싶을 때, US-123).
     fn qa_tutorial_on() -> i32;
+    /// 캔버스가 못 덮는 곳의 색 (0xRRGGBB, 위 상태줄용 / 아래 남는 곳용).
+    fn page_color(top: u32, bottom: u32);
+}
+
+thread_local! {
+    /// 이번 프레임에 정한 (위, 아래) 색과, 웹페이지에 마지막으로 보낸 색
+    static PAGE_COLOR: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    static PAGE_COLOR_SENT: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+fn pack_rgb(c: macroquad::color::Color) -> u32 {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b)
+}
+
+/// 이번 장면의 가장자리 색을 정한다. 한 프레임에 여러 번 부르면 마지막 것이 이긴다.
+pub fn set_page_color(top: macroquad::color::Color, bottom: macroquad::color::Color) {
+    PAGE_COLOR.with(|c| c.set((pack_rgb(top), pack_rgb(bottom))));
+}
+
+/// 보낼 색이 지난번과 다를 때만 돌려준다.
+fn take_changed_page_color() -> Option<(u32, u32)> {
+    let now = PAGE_COLOR.with(|c| c.get());
+    (PAGE_COLOR_SENT.with(|s| s.replace(Some(now))) != Some(now)).then_some(now)
+}
+
+/// 프레임 끝(`next_frame` 전)에 한 번 부른다.
+pub fn flush_page_color() {
+    if let Some((top, bottom)) = take_changed_page_color() {
+        #[cfg(target_arch = "wasm32")]
+        unsafe {
+            page_color(top, bottom);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (top, bottom);
+    }
 }
 
 /// 웹페이지의 "Now Loading..." 화면(도는 점 + 글자)을 치운다. 게임이 첫 화면을 그린 뒤에 한 번 부른다.
@@ -276,6 +312,18 @@ pub fn clear_settings() -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_color_is_sent_only_when_it_changes_and_last_call_wins() {
+        use crate::view::logo::LOGO_RED;
+        use macroquad::color::{BLACK, WHITE};
+        set_page_color(WHITE, BLACK);
+        set_page_color(LOGO_RED, LOGO_RED);
+        assert_eq!(take_changed_page_color(), Some((0xff0000, 0xff0000)));
+        assert_eq!(take_changed_page_color(), None);
+        set_page_color(WHITE, BLACK);
+        assert_eq!(take_changed_page_color(), Some((0xffffff, 0x000000)));
+    }
 
     #[test]
     fn bytes_become_text_and_bad_ones_become_empty() {
