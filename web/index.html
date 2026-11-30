@@ -306,6 +306,11 @@
             var el = document.getElementById("loading");
             if (el) el.remove();
         };
+        // 게임이 소리를 낼 수 있는지 (game/src/view/web.rs, US-118 로고 목소리). 번들이 맨 처음 만든 AudioContext가 재생용이다.
+        importObject.env.sound_running = function () {
+            var c = window.__soundContexts;
+            return c && c.length && c[0].state === "running" ? 1 : 0;
+        };
         // 지금 장면의 색 (game/src/view/web.rs, 바뀔 때만 부른다). 값은 0xRRGGBB.
         // bottom: 캔버스가 못 덮는 곳(html·body 배경), top: 위 상태줄·주소창 색(theme-color).
         importObject.env.page_color = function (top, bottom) {

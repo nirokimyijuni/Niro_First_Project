@@ -1173,6 +1173,23 @@ pub const LOGO_STUDIO_FADE: (f32, f32) = (4.0, 4.4);
 pub const LOADING_SPINNER_TURN_SECONDS: f32 = 1.0;
 /// "눌러서 시작" 글자가 천천히 깜빡이는 한 번 (진해졌다 흐려졌다 다시 진해지기까지)
 pub const TAP_TO_START_BLINK_SECONDS: f32 = 1.6;
+/// "눌러서 시작" 화면의 글 (US-118)
+pub const TAP_TO_START_TEXT: &str = "눌러서 시작";
+
+// ---- 로고 목소리 (US-118, D114: 가족 녹음. 로고 화면에서만 쓴다) ----
+/// 목소리 파일 폴더 (`game/assets/` 아래). 만드는 명령은 art/sounds-synth/make_logo_voice.sh
+pub const LOGO_VOICE_DIR: &str = "sounds/voice";
+/// (로고 시계로 틀기 시작하는 때, 파일 이름). 글자가 나오는 때와 같다: 1, 2, 3, "Hey", "Lucky Mis!"
+pub const LOGO_VOICE_CUES: [(f32, &str); 5] = [
+    (0.0, "logo_1.wav"),
+    (LOGO_COUNT_END / 3.0, "logo_2.wav"),
+    (LOGO_COUNT_END * 2.0 / 3.0, "logo_3.wav"),
+    (LOGO_COUNT_END, "logo_hey.wav"),
+    (LOGO_HEY_END, "logo_lucky_mis.wav"),
+];
+/// "눌러서 시작"을 누른 뒤, 목소리를 낼 수 있을 때까지(브라우저 소리 풀림 + 파일 받기) 로고를 기다려 주는 가장 긴 시간.
+/// 아이폰 Safari는 손가락을 "뗄 때" 소리가 풀린다. 이 시간이 지나면 로고는 그냥 시작하고, 못 낸 마디는 건너뛴다.
+pub const LOGO_VOICE_WAIT_SECONDS: f32 = 1.0;
 
 // ---- 설정 저장 (US-125, 수산나: 값 모양과 이름. 브라우저 읽기·쓰기는 로건) ----
 /// 브라우저 저장소에 쓰는 키 이름 (새 틀 하나. 옛 best-days·best-score 키는 따로 그대로)

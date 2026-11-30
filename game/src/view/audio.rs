@@ -283,6 +283,61 @@ impl Audio {
     }
 }
 
+/// 로고 목소리 (US-118). 로고 화면(`view::logo::play_logo`) 안에서만 만들고 쓴다: 게임의 다른 곳에는 아이 목소리가 없다.
+/// 파일이 작아서 "눌러서 시작" 화면에 들어올 때 받기 시작한다 (Now Loading 동안은 소리를 받지 않는 것은 그대로).
+pub struct LogoVoice {
+    bank: Bank,
+    report: Report,
+    loader: Option<Coroutine>,
+}
+
+fn logo_voice_path(file: &str) -> String {
+    format!("{LOGO_VOICE_DIR}/{file}")
+}
+
+impl LogoVoice {
+    pub fn new() -> LogoVoice {
+        LogoVoice { bank: Arc::new(Mutex::new(HashMap::new())), report: Arc::new(Mutex::new(LoadReport::default())), loader: None }
+    }
+
+    /// 두 번째부터는 아무 일도 안 한다.
+    pub fn start_loading(&mut self) {
+        if self.loader.is_some() {
+            return;
+        }
+        let paths = LOGO_VOICE_CUES.iter().map(|(_, file)| logo_voice_path(file)).collect();
+        self.loader = Some(start_coroutine(load_all(paths, self.bank.clone(), self.report.clone())));
+    }
+
+    /// 다섯 마디를 다 받았는지
+    pub fn all_loaded(&self) -> bool {
+        lock(&self.report).loaded == LOGO_VOICE_CUES.len()
+    }
+
+    /// 받기가 끝났는데 못 받은 것이 있다 (더 기다려도 소용없다)
+    pub fn load_failed(&self) -> bool {
+        let r = *lock(&self.report);
+        r.finished && r.failed > 0
+    }
+
+    /// 한 마디 재생 (`volume` 0~1). 안 받아졌으면 아무 일 없다.
+    pub fn play(&self, file: &str, volume: f32) {
+        if volume <= 0.0 {
+            return;
+        }
+        if let Some(sound) = lock(&self.bank).get(&logo_voice_path(file)) {
+            play_sound(sound, PlaySoundParams { looped: false, volume: volume.clamp(0.0, 1.0) });
+        }
+    }
+
+    /// 나고 있는 목소리를 바로 멈춘다 (로고를 넘길 때).
+    pub fn stop_all(&self) {
+        for sound in lock(&self.bank).values() {
+            stop_sound(sound);
+        }
+    }
+}
+
 /// 제자리에서 한 번 훑어 보는 빈 깨우미 (macroquad는 프레임마다 직접 다시 부른다).
 fn poll_once<F: Future>(fut: &mut std::pin::Pin<Box<F>>) -> Poll<F::Output> {
     let mut cx = Context::from_waker(Waker::noop());

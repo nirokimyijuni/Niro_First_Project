@@ -28,6 +28,21 @@ extern "C" {
     fn qa_tutorial_on() -> i32;
     /// 캔버스가 못 덮는 곳의 색 (0xRRGGBB, 위 상태줄용 / 아래 남는 곳용).
     fn page_color(top: u32, bottom: u32);
+    /// 게임이 소리를 내는 AudioContext가 지금 돌고 있으면 1 (브라우저가 첫 누름 뒤에 풀어 준다).
+    fn sound_running() -> i32;
+}
+
+/// 지금 소리를 낼 수 있는지 (US-118). 막혀 있을 때 재생을 부탁하면 풀리는 순간 몰려 나와서 로고 목소리는 먼저 물어본다.
+/// PC(네이티브)는 막힘이 없다.
+pub fn sound_unlocked() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        unsafe { sound_running() == 1 }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        true
+    }
 }
 
 thread_local! {

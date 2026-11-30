@@ -1,16 +1,18 @@
 //! 니로 스튜디오 로고 (US-109, 부모님 결정 2026-11-21: 영상 파일 대신 게임 안에서 그린다).
 //!
 //! 빨간 화면에 1·2·3이 통통 → "Hey" → 위에 "Lucky Mis!", 아래에서 미스가 빼꼼 (눈 두 번 깜빡, 살짝 뿅),
-//! 구석에 작게 "NIRO STUDIO". 소리는 없다.
+//! 구석에 작게 "NIRO STUDIO". 글자가 나올 때 가족이 녹음한 아이 목소리가 같이 나온다 (US-118, D114).
 //! - 게임을 열 때마다 한 번 (main이 장면 루프에 들어가기 전에 부른다). 다시 하기·"처음으로"는 장면 루프 안이라 안 나온다.
 //! - 순서 (부모님 결정 2026-11-21): Now Loading(도는 점) → 다 받으면 "눌러서 시작" → 누르면 로고 → 타이틀.
-//!   "눌러서 시작"은 나중에 로고에 아이 목소리를 넣기 위한 것 (브라우저는 처음 누르기 전에는 소리를 못 낸다).
+//!   "눌러서 시작"은 로고에 아이 목소리를 내기 위한 것 (브라우저는 처음 누르기 전에는 소리를 못 낸다).
+//!   브라우저 소리가 풀리고 목소리 파일이 받아질 때까지 로고 시계를 0에 잠깐 세워 둔다 (`VoiceCues`, 가장 길게 1초).
 //! - 글꼴만 있으면 그린다. 나머지 그림은 Now Loading 동안 받는다 (`play_logo`의 `poll`).
 //! - 시작 누름은 로고를 넘기지 않는다. 로고는 클릭·터치·아무 키로 바로 넘긴다.
 //!   칸을 바꾼 그 프레임의 누름은 다음 칸에 넘기지 않아서, 누른 것이 로고 넘기기나 타이틀 버튼이 되지 않는다.
 //! - `?qa`에서는 "눌러서 시작"과 로고를 건너뛴다 (엘리 시험용).
 //! 글자 크기는 고정하고 확대(`zoom`)만 바꾼다: 프레임마다 새 글꼴 크기를 만들면 끊긴다 (BUG-029).
 
+use super::audio::LogoVoice;
 use super::input::{any_key_pressed, fingers};
 use super::screen::{Letterbox, VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::text::TextPainter;
@@ -22,7 +24,7 @@ use crate::config::{
     LOADING_SPINNER_TURN_SECONDS as SPINNER_TURN_SECONDS, LOGO_BLINKS as BLINKS, LOGO_BLINK_SECONDS as BLINK_SECONDS,
     LOGO_COUNT_END, LOGO_HEY_END, LOGO_HOP_SECONDS as HOP_SECONDS, LOGO_HOP_START as HOP_START, LOGO_MIS_RISE as MIS_RISE,
     LOGO_OUT_SECONDS as OUT_SECONDS, LOGO_POP_SECONDS as POP_SECONDS, LOGO_SECONDS, LOGO_STUDIO_FADE as STUDIO_FADE,
-    TAP_TO_START_BLINK_SECONDS,
+    LOGO_VOICE_CUES, LOGO_VOICE_WAIT_SECONDS, TAP_TO_START_BLINK_SECONDS,
 };
 /// 뿅 뛰는 높이 (가상 픽셀)
 const HOP_HEIGHT: f32 = 22.0;
@@ -47,7 +49,7 @@ const SPINNER_RADIUS: f32 = 36.0;
 const SPINNER_DOT: f32 = 7.0;
 const SPINNER_DOTS: usize = 8;
 /// 다 받은 뒤 "눌러서 시작" (부모님 결정 2026-11-21: 로고에 아이 목소리를 넣으려면 먼저 한 번 눌러야 한다)
-const TAP_TEXT: &str = "눌러서 시작";
+const TAP_TEXT: &str = crate::config::TAP_TO_START_TEXT;
 const TAP_SIZE: f32 = 72.0;
 /// 깜빡일 때 가장 흐린 진하기 (안 보일 만큼 흐려지지는 않는다)
 const TAP_MIN_ALPHA: f32 = 0.35;
@@ -151,6 +153,37 @@ impl Logo {
 
     pub fn time(&self) -> f32 {
         self.t
+    }
+}
+
+/// 로고 목소리의 박자 (US-118). 그리기·소리 내기와 상관없어서 시험할 수 있다.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct VoiceCues {
+    next: usize,
+    waited: f32,
+    started: bool,
+}
+
+impl VoiceCues {
+    /// 로고 시계를 아직 0에 세워 둘지. 목소리를 낼 참인데(`wanted`) 아직 못 내면(`ready` 아님) 잠깐 기다린다.
+    /// 받기가 실패했거나(`hopeless`) 너무 오래 걸리면 그냥 간다. 한 번 출발하면 다시 서지 않는다.
+    pub fn hold(&mut self, dt: f32, wanted: bool, ready: bool, hopeless: bool) -> bool {
+        self.started |= !wanted || ready || hopeless || self.waited >= LOGO_VOICE_WAIT_SECONDS;
+        if !self.started {
+            self.waited += dt.max(0.0);
+        }
+        !self.started
+    }
+
+    /// 로고 시계 `t`에 틀 때가 된 마디의 파일 이름. 마디마다 한 번만 돌려준다
+    /// (그때 소리를 못 내면 그 마디는 지나간다: 나중에 몰아서 나지 않는다).
+    pub fn due(&mut self, t: f32) -> Option<&'static str> {
+        let &(at, file) = LOGO_VOICE_CUES.get(self.next)?;
+        if t < at {
+            return None;
+        }
+        self.next += 1;
+        Some(file)
     }
 }
 
@@ -348,10 +381,21 @@ fn draw_tap_to_start(text: &TextPainter, t: f32) {
 
 /// Now Loading → 눌러서 시작 → 로고를 보여 주고, 끝나면(또는 넘기면) `poll`이 돌려준 것(불러온 그림)을 돌려준다.
 /// `touch`는 main과 같은 것을 써서, 누를 때 대고 있던 손가락이 다음 칸이나 타이틀에서 새 누름이 되지 않게 한다.
-/// 목소리는 아직 없다 (부모님이 art/voice/에 넣으면 로고가 시작될 때 붙인다).
+/// `voice_volume`은 로고 목소리 크기 (저장된 효과음 크기. 소리를 껐으면 0 → 목소리 없이, 기다리지도 않는다).
 /// `on_start`는 "눌러서 시작"을 누른 바로 그 프레임에 한 번 불린다 (?qa는 첫 프레임). 소리 파일 받기를 여기서 시작한다.
-pub async fn play_logo<T>(font: &Font, touch: &mut TouchControls, skip: bool, mut poll: impl FnMut() -> Option<T>, mut on_start: impl FnMut()) -> T {
+pub async fn play_logo<T>(
+    font: &Font,
+    touch: &mut TouchControls,
+    skip: bool,
+    voice_volume: f32,
+    mut poll: impl FnMut() -> Option<T>,
+    mut on_start: impl FnMut(),
+) -> T {
     let mut intro = Intro::new(skip);
+    // 이 함수가 끝나면 목소리도 버려진다 (버릴 때 재생도 멈춘다)
+    let mut voice = LogoVoice::new();
+    let mut cues = VoiceCues::default();
+    let mut holding = false;
     let mut ready: Option<T> = None;
     let mut first_frame = true;
     let mut started = false;
@@ -368,7 +412,26 @@ pub async fn play_logo<T>(font: &Font, touch: &mut TouchControls, skip: bool, mu
         let letterbox = Letterbox::current();
         let tap = touch.idle(&fingers(&letterbox));
         let pressed = tap.is_some() || is_mouse_button_pressed(MouseButton::Left) || any_key_pressed();
-        intro.update(get_frame_time().clamp(0.0, crate::config::MAX_FRAME_SECONDS), pressed, ready.is_some());
+        let dt = get_frame_time().clamp(0.0, crate::config::MAX_FRAME_SECONDS);
+        intro.update(if holding { 0.0 } else { dt }, pressed, ready.is_some());
+        let wants_voice = voice_volume > 0.0;
+        match intro.stage() {
+            IntroStage::TapToStart if wants_voice => voice.start_loading(),
+            IntroStage::Logo => {
+                let can_play = voice.all_loaded() && super::web::sound_unlocked();
+                holding = cues.hold(dt, wants_voice, can_play, voice.load_failed());
+                if !holding {
+                    if let Some(file) = cues.due(intro.logo().time()) {
+                        if super::web::sound_unlocked() {
+                            voice.play(file, voice_volume);
+                        }
+                    }
+                }
+            }
+            // 넘긴 그 프레임에 바로 멈춘다 (타이틀까지 이어지지 않는다)
+            IntroStage::Done => voice.stop_all(),
+            _ => {}
+        }
         if !started && !matches!(intro.stage(), IntroStage::Loading | IntroStage::TapToStart) {
             started = true;
             on_start();
@@ -639,6 +702,137 @@ mod tests {
         assert!(lead(0.01).distance(lead(SPINNER_TURN_SECONDS + 0.01)) < 0.01);
         // 글자는 Jua에 있는 영어와 점만 쓴다
         assert!(LOADING_TEXT.chars().all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '.'));
+    }
+
+    // ---- 로고 목소리 (US-118) ----
+
+    fn voice_file(name: &str) -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(crate::config::LOGO_VOICE_DIR).join(name);
+        std::fs::read(path).expect("목소리 파일이 있어야 한다")
+    }
+
+    /// 길이(초). 모노 22.05kHz 16비트이고 소리 칸(fmt, data)만 있는지도 본다: 녹음 시각·기기 정보 같은 것이 없다.
+    fn plain_wav_seconds(bytes: &[u8]) -> f32 {
+        let u32_at = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+        let u16_at = |i: usize| u16::from_le_bytes(bytes[i..i + 2].try_into().unwrap());
+        assert_eq!((&bytes[0..4], &bytes[8..16], &bytes[36..40]), (&b"RIFF"[..], &b"WAVEfmt "[..], &b"data"[..]));
+        assert_eq!((u32_at(16), u16_at(20), u16_at(22), u32_at(24), u16_at(34)), (16, 1, 1, 22050, 16));
+        let data = u32_at(40) as usize;
+        assert_eq!(bytes.len(), 44 + data, "소리 뒤에 덧붙은 정보가 없다");
+        data as f32 / 44100.0
+    }
+
+    #[test]
+    fn each_voice_starts_when_its_letters_appear() {
+        let shown = |t: f32| {
+            let f = logo_frame(t);
+            (f.big.map(|b| b.0), f.lucky_zoom > 0.0)
+        };
+        let expected = [(Some("1"), false), (Some("2"), false), (Some("3"), false), (Some("Hey"), false), (None, true)];
+        let files = ["logo_1.wav", "logo_2.wav", "logo_3.wav", "logo_hey.wav", "logo_lucky_mis.wav"];
+        for (i, &(at, file)) in LOGO_VOICE_CUES.iter().enumerate() {
+            assert_eq!(file, files[i]);
+            assert_eq!(shown(at + 0.05), expected[i], "{file}");
+            if i > 0 {
+                assert_ne!(shown(at - 0.05), expected[i], "{file}: 글자보다 먼저 나오지 않는다");
+            }
+        }
+    }
+
+    #[test]
+    fn no_voice_is_cut_by_the_next_letter_or_the_end() {
+        for (i, &(at, file)) in LOGO_VOICE_CUES.iter().enumerate() {
+            let next = LOGO_VOICE_CUES.get(i + 1).map_or(LOGO_SECONDS, |c| c.0);
+            let seconds = plain_wav_seconds(&voice_file(file));
+            assert!(seconds > 0.1 && at + seconds <= next, "{file}: {at} + {seconds} > {next}");
+        }
+    }
+
+    #[test]
+    fn sounds_with_voice_stay_under_the_size_limit_and_are_credited() {
+        use crate::config::{LOGO_VOICE_DIR, SOUNDS_MUSIC_DIR, SOUNDS_SFX_DIR, SOUNDS_TOTAL_MAX_BYTES};
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let mut total = 0;
+        for dir in [SOUNDS_SFX_DIR, SOUNDS_MUSIC_DIR, LOGO_VOICE_DIR] {
+            for entry in std::fs::read_dir(assets.join(dir)).unwrap().take(500) {
+                total += entry.unwrap().metadata().unwrap().len();
+            }
+        }
+        assert!(total <= SOUNDS_TOTAL_MAX_BYTES, "소리 합계 {total}바이트");
+        // 목소리 폴더에는 로고에서 쓰는 다섯 개만 있다 (원본 녹음이 섞여 들어가지 않게)
+        assert_eq!(std::fs::read_dir(assets.join(LOGO_VOICE_DIR)).unwrap().take(500).count(), LOGO_VOICE_CUES.len());
+        let credits = std::fs::read_to_string(assets.join("sounds/CREDITS.md")).unwrap();
+        for (_, file) in LOGO_VOICE_CUES {
+            let line = credits.lines().find(|l| l.contains(&format!("voice/{file} "))).expect("출처 줄");
+            assert!(line.contains("가족 녹음, 부모님 허락 (D114)") && line.contains("꼬마 작가"));
+        }
+    }
+
+    /// play_logo와 같은 순서로 로고를 한 번 돌려 본다. `ready_after`초 뒤에 소리가 풀린다.
+    /// 돌려주는 것: 튼 마디들의 (파일, 누른 뒤 지난 시간, 그때 로고 시계), 로고가 끝난 시간
+    fn run_voice(wanted: bool, ready_after: f32) -> (Vec<(&'static str, f32, f32)>, f32) {
+        let mut intro = started_logo();
+        let mut cues = VoiceCues::default();
+        let mut played = Vec::new();
+        let mut real = 0.0;
+        let mut holding = cues.hold(0.0, wanted, ready_after <= 0.0, false);
+        // 횟수 제한: 10초어치
+        for _ in 0..600 {
+            real += FRAME;
+            intro.update(if holding { 0.0 } else { FRAME }, false, true);
+            if intro.stage() != IntroStage::Logo {
+                return (played, real);
+            }
+            let ready = real >= ready_after;
+            holding = cues.hold(FRAME, wanted, ready, false);
+            if !holding {
+                if let Some(file) = cues.due(intro.logo().time()) {
+                    if wanted && ready {
+                        played.push((file, real, intro.logo().time()));
+                    }
+                }
+            }
+        }
+        panic!("로고가 끝나지 않았다");
+    }
+
+    #[test]
+    fn logo_waits_for_the_finger_to_lift_so_one_two_three_stay_in_sync() {
+        // 아이폰: 손가락을 0.3초 뒤에 뗀다
+        let (played, end) = run_voice(true, 0.3);
+        assert_eq!(played.iter().map(|p| p.0).collect::<Vec<_>>(), LOGO_VOICE_CUES.map(|c| c.1).to_vec(), "다섯 마디 모두 한 번씩");
+        for (p, cue) in played.iter().zip(LOGO_VOICE_CUES) {
+            assert!(p.2 >= cue.0 && p.2 - cue.0 <= 2.0 * FRAME, "{p:?}: 로고 시계와 맞는다");
+        }
+        assert!((end - 0.3 - LOGO_SECONDS).abs() < 0.1, "{end}");
+    }
+
+    #[test]
+    fn without_sound_the_logo_runs_normally_and_nothing_bursts_out_later() {
+        // 소리 끔: 기다리지 않는다
+        let (played, end) = run_voice(false, 0.0);
+        assert!(played.is_empty());
+        assert!((end - LOGO_SECONDS).abs() < 0.05, "{end}");
+        // 끝까지 안 풀림: 정해진 시간만 기다리고 목소리 없이 끝난다
+        let (played, end) = run_voice(true, f32::INFINITY);
+        assert!(played.is_empty());
+        assert!((end - LOGO_VOICE_WAIT_SECONDS - LOGO_SECONDS).abs() < 0.1, "{end}");
+        // 늦게 풀림(2.5초): 지나간 마디는 몰아서 나지 않고 남은 마디만 제때
+        let (played, _) = run_voice(true, 2.5);
+        assert!(!played.is_empty() && played.len() < LOGO_VOICE_CUES.len());
+        for p in &played {
+            let at = LOGO_VOICE_CUES.iter().find(|c| c.1 == p.0).unwrap().0;
+            assert!(p.2 - at <= 2.0 * FRAME, "{p:?}");
+        }
+        // 받기 실패: 바로 출발
+        assert!(!VoiceCues::default().hold(FRAME, true, false, true));
+    }
+
+    #[test]
+    fn a_press_while_waiting_for_sound_still_skips_the_logo() {
+        let mut intro = started_logo();
+        intro.update(0.0, true, true);
+        assert_eq!(intro.stage(), IntroStage::Done);
     }
 
     #[test]

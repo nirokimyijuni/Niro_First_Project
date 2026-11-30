@@ -328,8 +328,11 @@ async fn main() {
     let (font, font_bytes) = Assets::load_font().await;
     let loading = macroquad::experimental::coroutines::start_coroutine(Assets::load_with_font(font.clone(), font_bytes));
     // 소리 (US-112): 파일은 "눌러서 시작"을 누른 뒤에 뒤에서 하나씩 받는다. 첫 화면(Now Loading) 동안은 소리 파일을 받지 않는다.
+    // 로고 목소리(US-118)만 작아서 "눌러서 시작" 화면에서 먼저 받는다. 크기는 저장된 설정의 효과음 크기를 따른다 (끄면 0).
     let mut audio = Audio::new();
-    let assets = view::logo::play_logo(&font, &mut touch, view::web::qa_mode(), || loading.retrieve(), || audio.start_loading()).await;
+    let voice_volume = SoundSettings::from_settings(&view::web::load_settings()).effects_volume();
+    let assets =
+        view::logo::play_logo(&font, &mut touch, view::web::qa_mode(), voice_volume, || loading.retrieve(), || audio.start_loading()).await;
     audio.start_loading(); // ?qa처럼 누름 없이 넘어온 경우 (두 번째 부름은 아무 일 없다)
     let mut scene = Scene::Title;
     let mut first_frame = true;

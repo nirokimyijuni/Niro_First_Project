@@ -5,3 +5,5 @@ dist/
 .claude/activity/
 book/
 art/sounds-download/
+# 가족 녹음 원본 (US-118, D114). 녹음 시각·기기 정보가 들어 있어서 공개 저장소에 올리지 않는다.
+art/voice/
