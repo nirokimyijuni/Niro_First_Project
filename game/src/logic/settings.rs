@@ -6,9 +6,11 @@
 //! - 맨 앞이 버전 번호. 모르는 버전이면 통째로 새 게임 값.
 //! - 한 항목만 이상하면 그 항목만 기본값. 모르는 항목은 무시, 빠진 항목은 기본값.
 //! - `runs=3.120.0,7.2400.1`은 최근 판 기록 (US-133, `records.rs`). 비어 있으면 안 쓰고, 없으면 빈 목록.
-//! - 이름·주소·나이 같은 개인 정보는 없다 ("봤다" 표시와 소리 값뿐).
+//! - `today=20261122;plays=3;secs=740;notice=1`은 오늘 칸 (US-137·139·140, `today.rs`). 날짜를 모르면(0) 안 쓰고, 없으면 모두 0.
+//! - 이름·주소·나이 같은 개인 정보는 없다 ("봤다" 표시와 소리 값, 판 기록과 오늘 놀이 숫자뿐).
 
 use super::records::RecentRuns;
+use super::today::{parse_date_key, TodayPlay};
 use super::window_tips::WindowTipsSeen;
 use crate::config::*;
 
@@ -27,6 +29,8 @@ pub struct Settings {
     pub effects_percent: u8,
     /// 최근 판 기록 (US-133). 글자에서는 `runs=3.120.0,7.2400.1` (버틴 날.점수.클리어, 오래된 판이 앞)
     pub recent_runs: RecentRuns,
+    /// 오늘 판 수·플레이 시간·안내 (US-137·139·140)
+    pub today: TodayPlay,
 }
 
 impl Default for Settings {
@@ -39,6 +43,7 @@ impl Default for Settings {
             music_percent: SETTINGS_DEFAULT_MUSIC_PERCENT,
             effects_percent: SETTINGS_DEFAULT_EFFECTS_PERCENT,
             recent_runs: RecentRuns::default(),
+            today: TodayPlay::default(),
         }
     }
 }
@@ -60,12 +65,26 @@ pub fn settings_to_text(s: &Settings) -> String {
         text.push(SETTINGS_VALUE_SEPARATOR);
         text.push_str(&value.to_string());
     }
-    // 최근 판 기록은 맨 끝에 (비어 있으면 아예 안 쓴다 → 옛 글자와 같은 모양)
+    // 최근 판 기록과 오늘 칸은 뒤에 (비어 있으면 아예 안 쓴다 → 옛 글자와 같은 모양)
     if !s.recent_runs.is_empty() {
         text.push(SETTINGS_ITEM_SEPARATOR);
         text.push_str(SETTINGS_KEY_RECENT_RUNS);
         text.push(SETTINGS_VALUE_SEPARATOR);
         text.push_str(&s.recent_runs.to_text());
+    }
+    if s.today.day != 0 {
+        let today = [
+            (SETTINGS_KEY_TODAY_DAY, s.today.day),
+            (SETTINGS_KEY_TODAY_PLAYS, s.today.plays),
+            (SETTINGS_KEY_TODAY_SECS, s.today.secs),
+            (SETTINGS_KEY_TODAY_NOTICE, s.today.notice),
+        ];
+        for (key, value) in today {
+            text.push(SETTINGS_ITEM_SEPARATOR);
+            text.push_str(key);
+            text.push(SETTINGS_VALUE_SEPARATOR);
+            text.push_str(&value.to_string());
+        }
     }
     text
 }
@@ -122,6 +141,10 @@ pub fn settings_from_text(text: &str) -> Settings {
                 }
             }
             SETTINGS_KEY_RECENT_RUNS => s.recent_runs = RecentRuns::from_text(value),
+            SETTINGS_KEY_TODAY_DAY => s.today.day = parse_date_key(value).unwrap_or(0),
+            SETTINGS_KEY_TODAY_PLAYS => s.today.plays = parse_count(value, TODAY_PLAYS_MAX),
+            SETTINGS_KEY_TODAY_SECS => s.today.secs = parse_count(value, TODAY_SECS_MAX),
+            SETTINGS_KEY_TODAY_NOTICE => s.today.notice = parse_count(value, PLAY_NOTICE_MAX_PER_DAY),
             _ => {} // 모르는 항목(나중 버전이 만든 것)은 무시
         }
     }
@@ -147,6 +170,12 @@ fn parse_tips(value: &str) -> Option<WindowTipsSeen> {
     WindowTipsSeen::from_bits(value.parse().ok()?) // 음수·소수·여섯 칸 밖의 숫자는 None
 }
 
+/// 오늘 칸의 숫자: 0~`max`만. 이상하면 0.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // 저장 읽고 쓰기는 웹(wasm) 화면(view/web.rs)과 시험에서만 쓴다
+fn parse_count(value: &str, max: u32) -> u32 {
+    value.parse().ok().filter(|n| *n <= max).unwrap_or(0)
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // 저장 읽고 쓰기는 웹(wasm) 화면(view/web.rs)과 시험에서만 쓴다
 fn parse_percent(value: &str) -> Option<u8> {
     let n: u8 = value.parse().ok()?; // 음수·소수·너무 큰 수는 None
@@ -165,7 +194,73 @@ mod tests {
             music_percent: 30,
             effects_percent: 100,
             recent_runs: RecentRuns::default(),
+            today: TodayPlay { day: 20261122, plays: 3, secs: 740, notice: 1 },
         }
+    }
+
+    #[test]
+    fn 오늘_칸_글자_모양과_날이_바뀌면_덮어쓰기() {
+        let mut s = changed();
+        let text = settings_to_text(&s);
+        assert!(text.ends_with(";today=20261122;plays=3;secs=740;notice=1"), "{text}");
+        crate::logic::today::PlayTimer::new(true).start_run(&mut s.today, 20261123);
+        let next = settings_to_text(&s);
+        assert!(next.ends_with(";today=20261123;plays=1;secs=0;notice=0"), "{next}");
+        assert!(!next.contains("20261122"), "어제 날짜는 남지 않는다");
+    }
+
+    #[test]
+    fn 오늘_칸이_없는_옛_저장_글자는_0이다() {
+        let old = settings_from_text("1;tutorial=1;tips=5;sound=0;music=25;effects=50;runs=3.120.0,7.2400.1");
+        assert_eq!(old.today, TodayPlay::default());
+        assert!(old.tutorial_done && !old.sound_on);
+        assert_eq!((old.music_percent, old.effects_percent, old.recent_runs.len()), (25, 50, 2));
+        assert!(!settings_to_text(&old).contains(SETTINGS_KEY_TODAY_DAY));
+    }
+
+    #[test]
+    fn 오늘_칸의_이상한_값은_그_값만_0() {
+        let good = TodayPlay { day: 20261122, plays: 3, secs: 740, notice: 1 };
+        let read = |d: &str, p: &str, c: &str, n: &str| settings_from_text(&format!("1;music=40;today={d};plays={p};secs={c};notice={n}"));
+        for bad in ["abc", "", "2026112", "202611220", "20261322", "20260230", "-20261122"] {
+            let s = read(bad, "3", "740", "1");
+            assert_eq!(s.today, TodayPlay { day: 0, ..good }, "{bad}");
+            assert_eq!(s.music_percent, 40);
+        }
+        for bad in ["-1", "1000", "4294967296", "1.5", "x", ""] {
+            assert_eq!(read("20261122", bad, "740", "1").today, TodayPlay { plays: 0, ..good }, "{bad}");
+        }
+        for bad in ["-1", "86401", "99999999999", "NaN"] {
+            assert_eq!(read("20261122", "3", bad, "1").today, TodayPlay { secs: 0, ..good }, "{bad}");
+        }
+        for bad in ["-1", "25", "4294967295", "a"] {
+            assert_eq!(read("20261122", "3", "740", bad).today, TodayPlay { notice: 0, ..good }, "{bad}");
+        }
+        // 항목 하나만 있는 것
+        assert_eq!(settings_from_text("1;today=20261122").today, TodayPlay { day: 20261122, ..TodayPlay::default() });
+        assert_eq!(settings_from_text("1;plays=3").today, TodayPlay { plays: 3, ..TodayPlay::default() });
+    }
+
+    #[test]
+    fn 모든_값이_가장_커도_글자_상한_안이다() {
+        let mut s = Settings {
+            tutorial_done: true,
+            window_tips_seen: WindowTipsSeen::from_bits(WindowTipsSeen::ALL_BITS).unwrap(),
+            sound_on: true,
+            music_percent: SETTINGS_VOLUME_MAX_PERCENT,
+            effects_percent: SETTINGS_VOLUME_MAX_PERCENT,
+            recent_runs: RecentRuns::default(),
+            today: TodayPlay { day: 99991231, plays: TODAY_PLAYS_MAX, secs: TODAY_SECS_MAX, notice: PLAY_NOTICE_MAX_PER_DAY },
+        };
+        for _ in 0..RECENT_RUNS_MAX {
+            s.recent_runs.add(RECENT_RUN_DAYS_MAX, RECENT_RUN_SCORE_MAX, true);
+        }
+        let text = settings_to_text(&s);
+        assert!(text.chars().count() <= SETTINGS_MAX_CHARS, "{} 글자: {text}", text.chars().count());
+        assert_eq!(settings_from_text(&text), s);
+        // 상한을 안 지킨 값(u32 최댓값)이 와도 글자 상한은 넘지 않는다
+        s.today = TodayPlay { day: 99991231, plays: u32::MAX, secs: u32::MAX, notice: u32::MAX };
+        assert!(settings_to_text(&s).chars().count() <= SETTINGS_MAX_CHARS);
     }
 
     #[test]
@@ -251,6 +346,10 @@ mod tests {
             SETTINGS_KEY_MUSIC_PERCENT,
             SETTINGS_KEY_EFFECTS_PERCENT,
             SETTINGS_KEY_RECENT_RUNS,
+            SETTINGS_KEY_TODAY_DAY,
+            SETTINGS_KEY_TODAY_PLAYS,
+            SETTINGS_KEY_TODAY_SECS,
+            SETTINGS_KEY_TODAY_NOTICE,
         ];
         for part in t.split(SETTINGS_ITEM_SEPARATOR).skip(1) {
             let key = part.split(SETTINGS_VALUE_SEPARATOR).next().unwrap();

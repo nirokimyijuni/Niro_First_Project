@@ -13,7 +13,9 @@ use logic::help::Help;
 use logic::mission::MissionEvent;
 use logic::player::PlayerInput;
 use logic::settings::Settings;
+use logic::today::PlayTimer;
 use logic::tutorial::{Tutorial, TutorialEvent, TutorialState};
+use view::today::TodayBanner;
 use logic::window_tips::{TipWindow, WindowTips};
 use macroquad::prelude::*;
 use logic::gathering::Material;
@@ -76,6 +78,8 @@ enum Scene {
         /// 물음표(?) 버튼과 조작 안내 한 장 (US-122): 버튼은 판을 시작하고 30초만 보인다. 열려 있는 동안은 멈춤 창처럼 logic을 부르지 않는다.
         /// 판이 새로 시작되면 새로 만든다 (`start_play`).
         help: Help,
+        /// 오늘 글 (US-138·140): 판 시작 글과 1시간 안내. 화면 전용이라 게임을 멈추지 않는다.
+        today_banner: TodayBanner,
     },
 }
 
@@ -91,7 +95,46 @@ fn start_play(kind: CharacterKind, settings: &Settings, no_guide: bool, carried:
             game.start_tutorial(settings, no_guide);
         }
     }
-    Scene::Play { game, fast_forward: config::DEV_FAST_FORWARD_AT_START, ff_by_hand: false, effects: Effects::new(), ended: None, walk_lock: false, gathered: GatherView::new(), shop_view: ShopView::new(), paused: false, pause_pick: PauseTap::Resume, pause_buddy: PauseBuddy::Miss, bag: BagView::new(), help: Help::new(no_guide) }
+    Scene::Play { game, fast_forward: config::DEV_FAST_FORWARD_AT_START, ff_by_hand: false, effects: Effects::new(), ended: None, walk_lock: false, gathered: GatherView::new(), shop_view: ShopView::new(), paused: false, pause_pick: PauseTap::Resume, pause_buddy: PauseBuddy::Miss, bag: BagView::new(), help: Help::new(no_guide), today_banner: TodayBanner::default() }
+}
+
+/// 설정(오늘 칸 포함)을 지금 저장하고 다음 30초를 새로 센다 (US-139). `?qa`에서는 save_settings가 안 쓴다.
+fn save_play(timer: &mut PlayTimer, settings: &Settings) {
+    view::web::save_settings(settings);
+    timer.saved();
+}
+
+/// 판을 시작하는 순간 한 번 (다시 하기도, US-137): 오늘 판 수를 올리고 저장한 뒤 시작 글을 만든다. `?qa`면 글이 없다.
+fn begin_today_run(timer: &mut PlayTimer, settings: &mut Settings, day: u32) -> TodayBanner {
+    let nth = timer.start_run(&mut settings.today, day);
+    save_play(timer, settings);
+    TodayBanner::start(nth, settings.today.secs)
+}
+
+/// 플레이 장면의 한 프레임 (끝나기 전까지, US-139·140). `dt`는 빨리감기를 곱하지 않은 실제 시간.
+/// 저장할 때가 아니어도 값이 바뀌면 웹페이지에 맡긴다 (탭을 숨기거나 닫으면 그때 저장).
+fn count_play_time(timer: &mut PlayTimer, settings: &mut Settings, banner: &mut TodayBanner, day: u32, dt: f32) {
+    let before = settings.today;
+    let tick = timer.tick(&mut settings.today, day, dt);
+    if let Some(hours) = tick.notice {
+        banner.notice(hours);
+    }
+    if tick.save_due {
+        save_play(timer, settings);
+    } else if settings.today != before {
+        view::web::hold_settings(settings);
+    }
+}
+
+/// 끝 화면의 "이번 판 … · 오늘 …" 한 줄 (US-138). `?qa`면 None.
+fn today_end_line(timer: &PlayTimer, settings: &Settings) -> Option<String> {
+    timer.is_counting().then(|| view::today::end_line(timer.run_secs(), settings.today.plays, settings.today.secs))
+}
+
+/// 오늘 글을 숨기고 시간도 멈출 때: 창(퀴즈·제작대·상점·멈춤·가방·도움말·QA)이 있거나,
+/// 같은 자리를 쓰는 캔 것 팝업·깜짝 미션 한 줄 안내가 떠 있다. 게임의 플레이 시간은 그래도 센다.
+fn today_banner_held(window_up: bool, popup_up: bool, tip: Option<TipWindow>) -> bool {
+    window_up || popup_up || tip == Some(TipWindow::SurpriseMission)
 }
 
 /// 창 한 줄 안내를 "봤다"로 적었으면 설정에 넣고 저장한다 (바뀔 때만 쓴다. ?qa에서는 save_settings가 안 쓴다).
@@ -319,6 +362,8 @@ async fn main() {
     let mut skip_finger: Option<u64> = None;
     // 시험용 단축 (엘리용, 부모님 결정 2026-11-14). 주소에 ?qa가 있을 때만 켜진다.
     let mut qa = view::qa::Qa::new(view::web::qa_mode());
+    // 오늘 판 수·플레이 시간 (US-137~140). 판이 바뀌어도 같은 것을 계속 쓴다. ?qa(?qa=tutorial 포함)에서는 세지 않는다.
+    let mut play_timer = PlayTimer::new(!view::web::qa_mode());
 
     loop {
         let letterbox = Letterbox::current();
@@ -369,6 +414,15 @@ async fn main() {
         }
         toast.update(dt);
 
+        // 오늘 플레이 시간 (US-139): 멈춤·창·세로 안내 중에도 센다. 그래서 logic을 건너뛰는 아래 분기보다 앞이다.
+        // 타이틀·고르기·끝난 화면에서는 세지 않는다. 숨겨진 탭은 루프가 멈추고, 돌아온 첫 프레임은 MAX_FRAME_SECONDS까지만이다.
+        if view::web::took_hidden_save() {
+            play_timer.saved();
+        }
+        if let Scene::Play { ended: None, today_banner, .. } = &mut scene {
+            count_play_time(&mut play_timer, &mut settings, today_banner, view::web::today_key(), dt);
+        }
+
         // 1) 입력 → 장면 바꾸기 / logic 업데이트. 장면이 바뀐 프레임에는 새 장면을 업데이트하지 않는다
         //    (같은 Space 한 번이 "결정"과 "점프"로 두 번 쓰이지 않게).
         //    세로 안내 중에는 아무것도 업데이트하지 않는다: 시계·코인·캐릭터가 그대로 멈춘다
@@ -392,23 +446,30 @@ async fn main() {
                     if menu.right && *picked + 1 < CharacterKind::ALL.len() {
                         *picked += 1;
                     }
-                    if let Some(i) = menu.tap.and_then(screens::select_card_at) {
+                    // 카드를 눌렀으면 그 캐릭터, 아니면 Enter·Space는 골라 둔 캐릭터
+                    let chosen = menu.tap.and_then(screens::select_card_at).or(menu.confirm.then_some(*picked));
+                    if let Some(i) = chosen {
                         mixer.request(Sfx::ButtonClick);
-                        Some(start_play(CharacterKind::ALL[i], &settings, no_guide, carried_tutorial.take()))
-                    } else if menu.confirm {
-                        mixer.request(Sfx::ButtonClick);
-                        Some(start_play(CharacterKind::ALL[*picked], &settings, no_guide, carried_tutorial.take()))
+                        // 오늘 판 수를 올리는 곳은 여기 하나다 (다시 하기도 이 고르기를 지난다)
+                        let banner = begin_today_run(&mut play_timer, &mut settings, view::web::today_key());
+                        let mut play = start_play(CharacterKind::ALL[i], &settings, no_guide, carried_tutorial.take());
+                        if let Scene::Play { today_banner, .. } = &mut play {
+                            *today_banner = banner;
+                        }
+                        Some(play)
                     } else {
                         None
                     }
                 }
-                Scene::Play { game, fast_forward, ff_by_hand, effects, ended, walk_lock, gathered, shop_view, paused, pause_pick, pause_buddy, bag, help } => {
+                Scene::Play { game, fast_forward, ff_by_hand, effects, ended, walk_lock, gathered, shop_view, paused, pause_pick, pause_buddy, bag, help, today_banner } => {
                     // 말풍선 자리를 다른 안내가 쓰는 동안은 "잘했어요!" 시간이 흐르지 않는다 (BUG-040). 매 프레임 logic 업데이트 전에 알려 준다.
                     game.tutorial.set_notice_up(view::tutorial::other_notice_up(effects, gathered));
                     // 물음표 버튼의 30초는 실제 시간이고, 창·멈춤으로 게임이 멈춘 동안은 세지 않는다 (US-122)
                     if ended.is_none() {
                         help.update(dt, window_open || *paused || bag.open || qa.open);
                     }
+                    let window_up = window_open || *paused || bag.open || help.is_open() || qa.open;
+                    today_banner.update(dt, today_banner_held(window_up, gathered.popup_showing(), tips.current()));
                     // 상점의 "샀어요!"는 진짜 시간으로 흐른다 (게임은 멈춰 있어도)
                     shop_view.update(dt);
                     // 가방 버튼 반짝임과 아래 키 안내 8초: 창(멈춤·가방·퀴즈·상점·제작대)이 열린 동안은 안내 시간이 줄지 않는다 (임시-76)
@@ -500,6 +561,7 @@ async fn main() {
                             }
                             Some(PauseTap::Quit) => {
                                 audio.play_sfx(Sfx::ButtonClick, sound.effects_volume());
+                                save_play(&mut play_timer, &settings);
                                 keep_record(game.clock.nights_survived(), &mut best_days);
                                 keep_score(game.score(), &mut best_score);
                                 carried_tutorial = Some(game.tutorial.for_next_game());
@@ -550,6 +612,7 @@ async fn main() {
                         None
                     } else if back == Some(BackAction::Leave) || retry {
                         mixer.request(Sfx::ButtonClick);
+                        save_play(&mut play_timer, &settings);
                         keep_record(game.clock.nights_survived(), &mut best_days);
                         keep_score(game.score(), &mut best_score);
                         carried_tutorial = Some(game.tutorial.for_next_game());
@@ -642,6 +705,11 @@ async fn main() {
                                 }
                                 GameEvent::Combat(CombatEvent::PlayerDown) | GameEvent::GameCleared => {
                                     enter_end_screen(ended, game, &mut best_days, &mut best_score, &mut settings);
+                                    // 위에서 설정(오늘 칸 포함)을 저장했다. 판이 끝나면 시간은 더 세지 않는다
+                                    play_timer.saved();
+                                    if let Some(screen) = ended {
+                                        screen.today_line = today_end_line(&play_timer, &settings);
+                                    }
                                 }
                                 GameEvent::Combat(combat) => effects.on_combat_near_boxes(combat, &box_spots),
                                 GameEvent::NightStarted | GameEvent::DayStarted { .. } => {}
@@ -780,8 +848,10 @@ async fn main() {
         match &scene {
             Scene::Title => screens::draw_title(&assets, &text, config::GROUND_Y, version.as_deref()),
             Scene::Select { picked } => screens::draw_select(&assets, &text, config::GROUND_Y, *picked),
-            Scene::Play { game, fast_forward, ff_by_hand, effects, ended, gathered, shop_view, paused, pause_pick, pause_buddy, bag, help, .. } => {
-                screens::draw_play(&assets, &text, game, fast_forward_now(*fast_forward, *ff_by_hand, game.tutorial.state()), effects, ended.as_ref(), touch_mode, gathered, bag, view::window_tip::bottom(tips.current()));
+            Scene::Play { game, fast_forward, ff_by_hand, effects, ended, gathered, shop_view, paused, pause_pick, pause_buddy, bag, help, today_banner, .. } => {
+                let window_up = game.math.is_open() || game.crafting.is_open() || game.shop.is_open() || *paused || bag.open || help.is_open() || qa.open;
+                let today = (!today_banner_held(window_up, gathered.popup_showing(), tips.current())).then_some(&*today_banner);
+                screens::draw_play(&assets, &text, game, fast_forward_now(*fast_forward, *ff_by_hand, game.tutorial.state()), effects, ended.as_ref(), touch_mode, gathered, bag, view::window_tip::bottom(tips.current()), today);
                 if ended.is_none() && game.math.is_open() {
                     draw_math(&text, &game.math, &assets.m6.miss, &assets.english);
                     if *paused {
@@ -1275,6 +1345,49 @@ mod tests {
         let carried = game.tutorial.for_next_game();
         let Scene::Play { game: next, .. } = start_play(CharacterKind::Niro, &fresh, false, Some(carried)) else { panic!() };
         assert!(next.tutorial.current_step().is_none());
+    }
+
+    #[test]
+    fn each_start_counts_one_run_and_shows_the_start_text() {
+        let (mut timer, mut settings) = (PlayTimer::new(true), Settings::default());
+        let banner = begin_today_run(&mut timer, &mut settings, 20261130);
+        assert_eq!(banner.words(), Some("오늘 1번째 판! 오늘 처음이에요"));
+        let banner = begin_today_run(&mut timer, &mut settings, 20261130);
+        assert_eq!((banner.words(), settings.today.plays), (Some("오늘 2번째 판!"), 2));
+    }
+
+    #[test]
+    fn qa_counts_nothing_and_shows_no_today_words() {
+        let (mut timer, mut settings) = (PlayTimer::new(false), Settings::default());
+        let mut banner = begin_today_run(&mut timer, &mut settings, 20261130);
+        for _ in 0..40 {
+            count_play_time(&mut timer, &mut settings, &mut banner, 20261130, 0.25);
+        }
+        assert!(banner.words().is_none());
+        assert_eq!(settings, Settings::default());
+        assert_eq!(today_end_line(&timer, &settings), None);
+    }
+
+    #[test]
+    fn the_hour_notice_reaches_the_banner_and_the_end_line_uses_counted_time() {
+        let (mut timer, mut settings) = (PlayTimer::new(true), Settings::default());
+        settings.today = logic::today::TodayPlay { day: 20261130, plays: 2, secs: config::PLAY_NOTICE_SECONDS - 2, notice: 0 };
+        let mut banner = begin_today_run(&mut timer, &mut settings, 20261130);
+        // 0.25초 프레임 8번 = 2초
+        for _ in 0..8 {
+            count_play_time(&mut timer, &mut settings, &mut banner, 20261130, 0.25);
+        }
+        assert_eq!(banner.words(), Some("오늘 1시간 놀았어요! 눈도 쉬어 줄까요?"));
+        assert_eq!(today_end_line(&timer, &settings).as_deref(), Some("이번 판 2초 · 오늘 3판 60분"));
+    }
+
+    #[test]
+    fn today_words_wait_for_windows_popups_and_the_mission_tip() {
+        assert!(!today_banner_held(false, false, None));
+        assert!(!today_banner_held(false, false, Some(TipWindow::Bag)));
+        assert!(today_banner_held(true, false, None));
+        assert!(today_banner_held(false, true, None));
+        assert!(today_banner_held(false, false, Some(TipWindow::SurpriseMission)));
     }
 
     #[test]

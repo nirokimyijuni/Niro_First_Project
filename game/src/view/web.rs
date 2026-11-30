@@ -6,6 +6,7 @@
 use crate::config::*;
 
 use crate::logic::settings::{settings_cleared, Settings};
+use crate::logic::today::kst_date_key;
 // 글자 만들고 읽기는 브라우저(wasm)에서만 쓴다. PC(네이티브)는 저장이 없어서 가져오면 안 쓰는 경고가 난다.
 #[cfg(target_arch = "wasm32")]
 use crate::logic::settings::{settings_from_text, settings_to_text};
@@ -152,6 +153,12 @@ extern "C" {
     /// 모은 바이트를 새 키에 쓴다. 실패하면 조용히 넘어간다.
     fn settings_save_end();
     fn settings_clear();
+    /// 모은 바이트를 쓰지 않고 들고만 있는다. 탭이 숨겨지거나 닫힐 때 웹페이지가 쓴다 (US-139).
+    fn settings_hold_end();
+    /// 웹페이지가 들고 있던 것을 썼으면 1을 한 번 돌려준다.
+    fn settings_hidden_saved() -> i32;
+    /// `Date.now()`: UTC 밀리초.
+    fn now_ms() -> f64;
 }
 
 /// 바이트들을 저장 글자로 바꾼다. 너무 길거나 UTF-8이 깨졌으면 빈 글자(= 기본값).
@@ -194,17 +201,66 @@ pub fn save_settings(settings: &Settings) {
         if qa_mode() {
             return;
         }
-        let text = settings_to_text(settings);
-        unsafe {
-            settings_save_begin();
-            for b in text.bytes() {
-                settings_save_byte(b as u32);
-            }
-            settings_save_end();
-        }
+        send_settings(settings);
+        unsafe { settings_save_end() };
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = settings;
+}
+
+/// 아직 저장할 때는 아니지만 값이 바뀌었을 때(플레이 시간 1초마다): 웹페이지에 맡겨 두면 탭이 숨겨지거나 닫힐 때 쓴다.
+/// 숨겨진 탭에서는 게임 루프가 돌지 않아서 게임이 그때 직접 저장할 수 없다. `?qa`와 PC에서는 아무 일도 안 한다.
+pub fn hold_settings(settings: &Settings) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if qa_mode() {
+            return;
+        }
+        send_settings(settings);
+        unsafe { settings_hold_end() };
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = settings;
+}
+
+#[cfg(target_arch = "wasm32")]
+fn send_settings(settings: &Settings) {
+    let text = settings_to_text(settings);
+    unsafe {
+        settings_save_begin();
+        for b in text.bytes() {
+            settings_save_byte(b as u32);
+        }
+    }
+}
+
+/// 지난번에 물은 뒤로 탭이 숨겨지며 맡긴 설정이 저장됐으면 true (한 번만).
+pub fn took_hidden_save() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        unsafe { settings_hidden_saved() == 1 }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
+/// 지금의 한국 날짜 키 (YYYYMMDD, 0이면 모름). 브라우저는 `Date.now()`, PC 실행은 컴퓨터 시계의 UTC 시각을 쓴다.
+/// 기기의 시간대는 쓰지 않는다: 한국 시간 계산은 `logic::today`가 한다.
+pub fn today_key() -> u32 {
+    kst_date_key(utc_now_ms())
+}
+
+fn utc_now_ms() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        unsafe { now_ms() }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(-1.0, |d| d.as_millis() as f64)
+    }
 }
 
 /// 저장을 지우고 기본값을 돌려준다. 화면 버튼은 아직 없다 ([임시-139] 부모님 결정 대기).
@@ -236,6 +292,12 @@ mod tests {
         assert!(!qa_arg_is_on("qa=other"));
         // 시험 실행에는 qa 인자가 없으니 평소처럼 안내를 끄지 않는다
         assert!(!no_guide());
+    }
+
+    #[test]
+    fn native_clock_gives_a_real_korean_date() {
+        assert!(today_key() >= 20_260_101, "{}", today_key());
+        assert!(!took_hidden_save());
     }
 
     #[test]

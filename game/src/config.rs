@@ -1213,6 +1213,66 @@ pub const RECENT_RUNS_EMPTY_TEXT: &str = "아직 없어요";
 /// 클리어한 판 줄 끝에 붙는 글
 pub const RECENT_RUN_CLEARED_TEXT: &str = "클리어";
 
+// ---- 오늘 판 수·플레이 시간·1시간 안내 (US-137·139·140, 수산나: 규칙. 글과 자리는 로건) ----
+/// 한국 시간은 UTC보다 9시간 빠르다. "오늘"은 한국 자정에 바뀐다 (임시-174)
+pub const KST_OFFSET_MS: u64 = 9 * 60 * 60 * 1000;
+pub const MS_PER_DAY: u64 = 24 * 60 * 60 * 1000;
+/// 받을 수 있는 가장 큰 UTC 밀리초 (한국 시간 9999-12-31의 끝). 넘으면 날짜를 모르는 것으로 본다
+pub const UTC_MS_MAX: f64 = 253_402_268_399_999.0;
+/// 날짜 키(YYYYMMDD)의 해 범위
+pub const DATE_KEY_YEAR_MIN: u32 = 1970;
+pub const DATE_KEY_YEAR_MAX: u32 = 9999;
+/// 오늘 판 수 상한과 오늘 총 초 상한 (하루 = 86,400초). 저장 글자가 이보다 크면 0으로 읽는다
+pub const TODAY_PLAYS_MAX: u32 = 999;
+pub const TODAY_SECS_MAX: u32 = 86_400;
+/// 안내 간격 (초). 오늘 총 시간이 이 배수를 넘는 순간 한 번 안내한다 (임시-187·188)
+pub const PLAY_NOTICE_SECONDS: u32 = 3600;
+/// 하루 안내 상한 ("몇 시간"의 가장 큰 값)
+pub const PLAY_NOTICE_MAX_PER_DAY: u32 = 24;
+/// 플레이 중 시간을 저장하는 간격 (초, 임시-183)
+pub const PLAY_TIME_SAVE_SECONDS: u32 = 30;
+/// 저장 글자의 오늘 칸 이름. 모양: `today=20261122;plays=3;secs=740;notice=1` (날짜를 모르면 네 칸 다 안 쓴다)
+pub const SETTINGS_KEY_TODAY_DAY: &str = "today";
+pub const SETTINGS_KEY_TODAY_PLAYS: &str = "plays";
+pub const SETTINGS_KEY_TODAY_SECS: &str = "secs";
+pub const SETTINGS_KEY_TODAY_NOTICE: &str = "notice";
+
+// ---- 오늘 글 (US-138·140, 로건: 글·시간·자리. 문구는 부모님 확정, 임시-192). {n} 숫자, {m} 분, {s} 초 ----
+pub const TODAY_START_TEXT: &str = "오늘 {n}번째 판! 오늘 {m}분 했어요";
+/// 오늘 1분이 안 됐을 때: 첫 판 / 그다음 판 (시간 말 없이)
+pub const TODAY_START_FIRST_TEXT: &str = "오늘 {n}번째 판! 오늘 처음이에요";
+pub const TODAY_START_SHORT_TEXT: &str = "오늘 {n}번째 판!";
+/// 끝 화면 한 줄의 조각: "이번 판 3분 20초 · 오늘 3판 12분"
+pub const TODAY_END_RUN_TEXT: &str = "이번 판 {t}";
+pub const TODAY_END_SEPARATOR: &str = " · ";
+pub const TODAY_END_TODAY_TEXT: &str = "오늘 {v}";
+pub const TODAY_PLAYS_TEXT: &str = "{n}판";
+pub const TODAY_MINUTES_TEXT: &str = "{m}분";
+pub const TODAY_SECONDS_TEXT: &str = "{s}초";
+pub const PLAY_NOTICE_TEXT: &str = "오늘 {n}시간 놀았어요! 눈도 쉬어 줄까요?";
+/// 보이는 시간 (초): 시작 글, 1시간 안내
+pub const TODAY_START_SECONDS: f32 = 3.0;
+pub const PLAY_NOTICE_SHOW_SECONDS: f32 = 7.0;
+pub const TODAY_FADE_IN_SECONDS: f32 = 0.2;
+pub const TODAY_FADE_OUT_SECONDS: f32 = 0.3;
+/// 시작 글과 안내의 자리 (가상 화면): 위쪽 가운데. 튜토리얼 말풍선(아래 끝 228) 아래, 땅에 선 시민 말풍선(위 끝 약 300) 위
+pub const TODAY_BANNER_TOP: f32 = 238.0;
+pub const TODAY_BANNER_HEIGHT: f32 = 50.0;
+pub const TODAY_BANNER_MAX_WIDTH: f32 = 740.0;
+pub const TODAY_BANNER_PAD: f32 = 24.0;
+pub const TODAY_BANNER_ALPHA: f32 = 0.82;
+/// 글자 크기 (667×375 폰 가로에서 화면 픽셀 22, 26)
+pub const TODAY_START_SIZE: f32 = 32.0;
+pub const PLAY_NOTICE_SIZE: f32 = 38.0;
+/// 글 색 (빨강, 초록, 파랑): 따뜻한 연노랑
+pub const TODAY_TEXT_COLOR: [f32; 3] = [1.0, 0.94, 0.62];
+/// 끝 화면 한 줄 자리 (가운데 x, 위 y, 가장 넓은 폭, 높이): "다시 하기" 아래, "최근 5판" 표 왼쪽
+pub const TODAY_END_SPOT: (f32, f32, f32, f32) = (360.0, 488.0, 632.0, 44.0);
+pub const TODAY_END_SIZE: f32 = 32.0;
+/// 끝 화면 줄의 가운뎃점 (글꼴에 없어서 동그라미로 그린다): 점이 차지하는 폭과 반지름
+pub const TODAY_END_DOT_GAP: f32 = 30.0;
+pub const TODAY_END_DOT_RADIUS: f32 = 4.0;
+
 // ---- 새 기록 축하 소리 (US-132) ----
 /// 새 기록 소리 파일 (`sounds/sfx/` 아래, 폭죽 느낌)
 pub const NEW_RECORD_FILE: &str = "new_record.wav";

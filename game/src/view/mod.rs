@@ -31,5 +31,6 @@ pub mod touch;
 pub mod upgrade;
 pub mod tutorial;
 pub mod title;
+pub mod today;
 pub mod web;
 pub mod window_tip;

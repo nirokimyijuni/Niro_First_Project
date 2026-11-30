@@ -94,6 +94,8 @@ pub struct EndScreen {
     pub fireworks: Vec<Firework>,
     /// "최근 5판" 표에 보일 판들, 최신이 위 (`set_recent`). 방금 판이 첫 줄.
     pub recent: Vec<RunRecord>,
+    /// "이번 판 X · 오늘 N판 M분" 한 줄 (US-138). `?qa`면 None (`set_today_line`)
+    pub today_line: Option<String>,
     /// 새 기록 소리를 이미 냈는지 (한 판에 한 번만)
     celebrated: bool,
 }
@@ -184,6 +186,7 @@ impl EndScreen {
             new_best_score,
             fireworks: if new_record || new_best_score { fireworks_plan(days.wrapping_mul(7919).wrapping_add(score)) } else { Vec::new() },
             recent: Vec::new(),
+            today_line: None,
             celebrated: false,
         }
     }
@@ -383,6 +386,9 @@ pub fn draw_end_panel(text: &TextPainter, ended: &EndScreen, hero: &Texture2D, a
     draw_pill(r.x, r.y, r.w, r.h, RETRY_FILL);
     text.centered("다시 하기", mid, r.y + r.h / 2.0 + 21.0, 62.0, WHITE);
     draw_recent_table(text, &ended.recent);
+    if let Some(line) = &ended.today_line {
+        super::today::draw_end_line(text, line);
+    }
 }
 
 /// 새 기록일 때만 폭죽 그림을 뿌린다. 글자보다 먼저 그려서 글자를 가리지 않는다. 시작은 끝 화면이 준비된 순간 (새 기록 소리와 같은 때).

@@ -477,6 +477,11 @@ impl GatherView {
         self.recipe_hint_showing().then_some(RECIPE_HINT_TOP + RECIPE_HINT_HEIGHT)
     }
 
+    /// 캔 것 팝업이 떠 있다 (오늘 글이 같은 자리를 비켜 기다린다, US-140)
+    pub fn popup_showing(&self) -> bool {
+        self.popup.is_some()
+    }
+
     #[cfg(test)]
     pub fn popup(&self) -> Option<Material> {
         self.popup.map(|(m, _)| m)

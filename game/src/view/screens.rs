@@ -19,6 +19,7 @@ use super::sprites::{self, draw_character, draw_projectile, fit_size, flip_weapo
 use super::text::TextPainter;
 use super::touch;
 use super::tutorial;
+use super::today::TodayBanner;
 use super::items;
 use super::shop;
 use super::skates;
@@ -489,6 +490,8 @@ pub fn draw_play(
     gathered: &GatherView,
     bag_view: &BagView,
     window_tip_bottom: Option<f32>,
+    // 오늘 글 (US-138·140). 창이나 같은 자리의 다른 글이 있으면 main이 None을 준다
+    today: Option<&TodayBanner>,
 ) {
     let d = game.clock.sky_darkness();
     let (camera_x, view_x) = (game.camera_left(), view_center(game));
@@ -611,6 +614,7 @@ pub fn draw_play(
         let hud = mission_look.as_ref().map_or(hud, |l| l.rect().bottom().max(hud));
         let hud = gathered.recipe_hint_bottom().map_or(hud, |b| b.max(hud));
         let hud = window_tip_bottom.map_or(hud, |b| b.max(hud));
+        let hud = today.and_then(TodayBanner::bottom).map_or(hud, |b| b.max(hud));
         tutorial::bottom(game, touch_mode, tutorial::other_notice_up(effects, gathered)).filter(|_| tutorial_text.is_some()).map_or(hud, |b| b.max(hud))
     } else {
         0.0
@@ -655,6 +659,9 @@ pub fn draw_play(
         }
         if let Some(words) = tutorial_text {
             tutorial::draw(assets, text, words, game.tutorial.is_cheering(), touch_mode, super::input::TUTORIAL_SKIP_KEY.1);
+        }
+        if let Some(today) = today.filter(|_| ended.is_none()) {
+            today.draw(text);
         }
     }
     // PC 아래 키 안내 한 줄은 처음 8초만 (임시-76). 폰에는 없다.

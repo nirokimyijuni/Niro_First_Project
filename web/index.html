@@ -351,11 +351,40 @@
             if (settingsSaving.length < SETTINGS_MAX_CHARS * 4) settingsSaving.push(b & 255);
         };
         importObject.env.settings_save_end = function () {
+            settingsHeld = null; // 지금 쓰는 것이 가장 새 것이다
             try {
                 localStorage.setItem(SETTINGS_KEY, new TextDecoder().decode(new Uint8Array(settingsSaving)));
             } catch (e) {}
         };
+        // 플레이 시간 (US-139). 게임은 1초마다 새 설정 글자를 맡겨만 두고(저장소에 안 쓴다), 탭이 숨겨지거나
+        // 페이지가 닫힐 때 여기서 한 번 쓴다. 숨겨진 탭에서는 게임 루프가 멈춰서 게임이 직접 저장할 수 없다.
+        // 평소 저장(30초마다, 판 끝, Esc)은 위 settings_save_end가 한다. ?qa에서는 게임이 맡기지 않는다.
+        var settingsHeld = null;
+        var settingsHiddenSaved = false;
+        importObject.env.settings_hold_end = function () {
+            settingsHeld = new TextDecoder().decode(new Uint8Array(settingsSaving));
+        };
+        importObject.env.settings_hidden_saved = function () {
+            var saved = settingsHiddenSaved;
+            settingsHiddenSaved = false;
+            return saved ? 1 : 0;
+        };
+        function saveHeldSettings() {
+            if (settingsHeld === null) return;
+            try {
+                localStorage.setItem(SETTINGS_KEY, settingsHeld);
+                settingsHiddenSaved = true;
+            } catch (e) {}
+            settingsHeld = null;
+        }
+        document.addEventListener("visibilitychange", function () {
+            if (document.visibilityState === "hidden") saveHeldSettings();
+        });
+        window.addEventListener("pagehide", saveHeldSettings);
+        // 지금 시각 (UTC 밀리초). 한국 날짜 계산은 게임(logic/today.rs)이 한다.
+        importObject.env.now_ms = function () { return Date.now(); };
         importObject.env.settings_clear = function () {
+            settingsHeld = null;
             try {
                 localStorage.removeItem(SETTINGS_KEY);
             } catch (e) {}
