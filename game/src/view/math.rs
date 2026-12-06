@@ -2,9 +2,10 @@
 //! 숫자판·숫자 키를 `press_digit`·`erase`·`submit`으로 넘긴다.
 //! 왼쪽: 미스와 말풍선, 문제 문장, 넣은 답 칸, 남은 기회. 오른쪽: 큰 숫자판 12개.
 
-use super::english::{choice_slot_at, draw_english, slot_for_digit, EnglishArt};
+use super::english::{choice_slot_at, draw_english, slot_for_digit};
 use super::gameover::{draw_confetti, miss_dance};
 use super::hud::draw_pill;
+use super::puzzle::{choice_slot_at as puzzle_slot_at, draw_puzzle, TYPED_BOX};
 use super::screen::{VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::text::TextPainter;
 use crate::config::{MATH_MISS_ASK_TEXT, MATH_RIGHT_SHOW_SECONDS, MATH_TITLE_TEXT, MATH_TRY_AGAIN_TEXT};
@@ -150,10 +151,27 @@ pub fn bubble_line_count(says: &str, width: impl Fn(&str) -> f32) -> usize {
 /// 돌려주는 값: 이번 프레임에 답을 낸 결과 (맞힘·다시·틀림). 소리를 내는 데 쓴다.
 pub fn apply_quiz_input(quiz: &mut MathQuiz, keys: &[MathKey], tap: Option<Vec2>) -> Option<MathResult> {
     let mut answered = None;
+    // 새 문제 중 고르기는 영어처럼 칸을 고르고, 숫자 입력은 수학처럼 숫자판을 쓴다 (D116).
+    let puzzle_slots: Option<Vec<usize>> = quiz.puzzle_question().filter(|q| q.is_choice()).map(|q| {
+        let count = q.choice_count();
+        let from_keys = keys.iter().filter_map(|k| match k {
+            MathKey::Digit(d) => slot_for_digit(*d),
+            _ => None,
+        });
+        from_keys.chain(tap.and_then(|p| puzzle_slot_at(q, p))).filter(|s| *s < count).collect()
+    });
     match quiz.subject() {
-        Some(QuizSubject::Math) => {
+        Some(QuizSubject::Math | QuizSubject::Puzzle) if puzzle_slots.is_none() => {
             for key in keys.iter().copied().chain(tap.and_then(pad_key_at)) {
                 answered = key.apply(quiz).or(answered);
+            }
+        }
+        Some(QuizSubject::Puzzle) => {
+            for slot in puzzle_slots.unwrap_or_default() {
+                if let Some(result) = quiz.pick_choice(slot) {
+                    answered = Some(result);
+                    break;
+                }
             }
         }
         Some(QuizSubject::English) => {
@@ -168,17 +186,26 @@ pub fn apply_quiz_input(quiz: &mut MathQuiz, keys: &[MathKey], tap: Option<Vec2>
                 }
             }
         }
-        None => {}
+        _ => {}
     }
     answered
 }
 
 /// 문제 창 전체. 판은 왼쪽 터치 "◀ 고르기" 자리를 가리지 않는다 (main이 그 버튼을 그린다).
 /// 영어 문제면 숫자판 대신 보기 4개를 그린다 (`view::english`).
-pub fn draw_math(text: &TextPainter, quiz: &MathQuiz, miss: &Texture2D, english: &EnglishArt) {
+pub fn draw_math(text: &TextPainter, quiz: &MathQuiz, art: &super::assets::Assets) {
+    let (miss, english) = (&art.m6.miss, &art.english);
     if let Some(question) = quiz.english_question() {
         draw_frame(text, quiz, miss);
         draw_english(text, quiz, question, english);
+        return;
+    }
+    if let Some(question) = quiz.puzzle_question() {
+        draw_frame(text, quiz, miss);
+        draw_puzzle(text, quiz, question, art);
+        if !question.is_choice() {
+            draw_answer_and_pad(text, quiz, TYPED_BOX, None);
+        }
         return;
     }
     let Some(question) = quiz.question() else { return };
@@ -189,7 +216,7 @@ pub fn draw_math(text: &TextPainter, quiz: &MathQuiz, miss: &Texture2D, english:
     for (i, line) in lines.iter().enumerate() {
         text.left(line, LEFT_X, QUESTION_TOP + QUESTION_SIZE + i as f32 * QUESTION_LINE, QUESTION_SIZE, WHITE);
     }
-    draw_answer_and_pad(text, quiz);
+    draw_answer_and_pad(text, quiz, ANSWER_BOX, Some(Vec2::new(LEFT_X, TRIES_Y)));
 }
 
 /// 수학·영어가 같이 쓰는 창: 어둡게 덮기, 판, 제목, 미스와 말풍선, 맞히면 꽃가루.
@@ -216,17 +243,18 @@ fn draw_frame(text: &TextPainter, quiz: &MathQuiz, miss: &Texture2D) {
     }
 }
 
-/// 수학: 넣은 답 칸, 남은 기회, 숫자판.
-fn draw_answer_and_pad(text: &TextPainter, quiz: &MathQuiz) {
+/// 넣은 답 칸, 남은 기회, 숫자판. 수학과 새 문제의 숫자 입력이 같이 쓴다.
+/// `tries_at`이 없으면 남은 기회 글은 그리지 않는다 (새 문제는 따로 그린다).
+fn draw_answer_and_pad(text: &TextPainter, quiz: &MathQuiz, b: Rect, tries_at: Option<Vec2>) {
     // 넣은 답 칸과 남은 기회
-    let b = ANSWER_BOX;
     draw_rectangle(b.x, b.y, b.w, b.h, BOX_FILL);
     draw_rectangle_lines(b.x, b.y, b.w, b.h, 5.0, STAR);
     let typed = if quiz.typed().is_empty() && quiz.result().is_none() && (get_time() * 2.0).fract() < 0.5 { "_" } else { quiz.typed() };
-    text.centered(typed, b.x + b.w / 2.0, b.y + b.h / 2.0 + 19.0, 54.0, WHITE);
-    if quiz.result() != Some(MathResult::Wrong) {
+    let typed_size = if b.h < 60.0 { 44.0 } else { 54.0 };
+    text.centered(typed, b.x + b.w / 2.0, b.y + b.h / 2.0 + typed_size * 0.35, typed_size, WHITE);
+    if let (Some(at), true) = (tries_at, quiz.result() != Some(MathResult::Wrong)) {
         // 기회를 다 쓰면 "0번 남았어" 대신 말풍선의 정답만 보인다
-        text.left(&quiz.tries_left_text(), LEFT_X, TRIES_Y, 26.0, WHITE);
+        text.left(&quiz.tries_left_text(), at.x, at.y, 26.0, WHITE);
     }
 
     // 숫자판. 맞힘·정답 글이 나오는 동안은 흐리게

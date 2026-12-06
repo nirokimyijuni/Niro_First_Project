@@ -45,6 +45,8 @@ fn close_quiz_if_open(g: &mut Game) {
     } else if let Some(e) = g.math.english_question() {
         let slot = e.answer;
         g.math.pick_choice(slot);
+    } else if g.math.puzzle_question().is_some() {
+        g.math.answer_right(); // 새 문제(D116): 고르기든 숫자든 맞힌다
     }
     g.update(&none(), MATH_RIGHT_SHOW_SECONDS);
     assert!(!g.math.is_open(), "문제를 닫았다");

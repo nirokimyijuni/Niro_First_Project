@@ -1,11 +1,14 @@
 //! 미스의 잠깐 퀴즈 (D67, US-074~076). 상황 문제 만들기, 숫자 넣기, 기회 3번, 결과 글.
-//! 퀴즈가 열릴 때 수학이나 영어 낱말 문제(D82, US-087)를 랜덤으로 고른다. 영어 문제 만들기는 `english.rs`.
+//! 퀴즈가 열릴 때 수학, 영어 낱말 문제(D82, US-087), 새 문제 5종류(D116, US-141~145)를 40 : 30 : 30으로 고른다.
+//! 영어 문제 만들기는 `english.rs`, 새 문제 만들기는 `puzzle.rs`.
 //! 언제 여는지와 체력을 줄이는 일은 `Game`이 한다. 화면(로건)은 `MathQuiz`의 값을 보고 그린다.
 
 use super::english::{EnglishQuestion, EnglishQuestionMaker};
 use super::monster::SeededRandom;
+use super::puzzle::{PuzzlePicture, PuzzleQuestion, PuzzleQuestionMaker};
 use crate::config::{
-    ENGLISH_CHOICE_COUNT, ENGLISH_QUIZ_PERCENT, ENGLISH_TRIES, ENGLISH_WRONG_HP_LOSS, ENGLISH_WRONG_TEXT, MATH_WRONG_HP_LOSS,
+    ENGLISH_CHOICE_COUNT, ENGLISH_TRIES, ENGLISH_WRONG_HP_LOSS, ENGLISH_WRONG_TEXT, MATH_WRONG_HP_LOSS, PUZZLE_CHOICE_TRIES,
+    PUZZLE_TYPE_TRIES, PUZZLE_WRONG_HP_LOSS, PUZZLE_WRONG_SLOT_TEXT, PUZZLE_WRONG_TEXT, QUIZ_ENGLISH_PERCENT, QUIZ_MATH_PERCENT, QUIZ_PUZZLE_PERCENT,
     QUIZ_SUBJECT_SEED_MIX,
 };
 use crate::config::{
@@ -166,25 +169,29 @@ pub enum MathResult {
     Wrong,
 }
 
-/// 지금 열린 잠깐 퀴즈가 수학인지 영어인지.
+/// 지금 열린 잠깐 퀴즈가 수학인지 영어인지 새 문제(D116)인지.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuizSubject {
     Math,
     English,
+    /// 새 문제 5종류 (`puzzle_question()`으로 값을 본다)
+    Puzzle,
 }
 
 /// 문제 창 하나의 상태. 열려 있는 동안(결과 글 시간 포함) 게임 속 시간이 멈춘다.
-/// 수학과 영어가 같은 창을 쓴다. 한 번에 둘 중 하나만 열린다.
+/// 수학, 영어, 새 문제가 같은 창을 쓴다. 한 번에 하나만 열린다.
 pub struct MathQuiz {
     maker: MathQuestionMaker,
     question: Option<MathQuestion>,
     english_maker: EnglishQuestionMaker,
     english: Option<EnglishQuestion>,
-    /// 수학·영어 고르기용. 문제를 열 때마다 한 번 굴린다.
+    puzzle_maker: PuzzleQuestionMaker,
+    puzzle: Option<PuzzleQuestion>,
+    /// 문제 종류 고르기용. 문제를 열 때마다 한 번 굴린다.
     subject_random: SeededRandom,
-    /// 영어 문제가 나올 확률 (%)
-    english_percent: u32,
-    /// 영어 문제에서 틀려서 흐려진 보기 (다시 못 고른다)
+    /// 수학 : 영어 : 새 문제 비율 (합이 100이 아니어도 비율대로 나눈다)
+    mix: [u32; 3],
+    /// 고르기 문제(영어·새 문제)에서 틀려서 흐려진 보기 (다시 못 고른다)
     crossed_out: [bool; ENGLISH_CHOICE_COUNT],
     typed: String,
     wrong_count: u32,
@@ -195,13 +202,14 @@ pub struct MathQuiz {
 }
 
 impl MathQuiz {
-    /// 게임의 잠깐 퀴즈: 수학과 영어를 config.rs `ENGLISH_QUIZ_PERCENT`대로 섞는다.
+    /// 게임의 잠깐 퀴즈: 수학·영어·새 문제를 config.rs `QUIZ_*_PERCENT`(40 : 30 : 30)대로 섞는다.
     pub fn new(game_seed: u32) -> MathQuiz {
-        MathQuiz::with_subjects(
+        MathQuiz::with_mix(
             MathQuestionMaker::new(game_seed),
             EnglishQuestionMaker::new(game_seed),
+            PuzzleQuestionMaker::new(game_seed),
             game_seed,
-            ENGLISH_QUIZ_PERCENT,
+            [QUIZ_MATH_PERCENT, QUIZ_ENGLISH_PERCENT, QUIZ_PUZZLE_PERCENT],
         )
     }
 
@@ -211,21 +219,35 @@ impl MathQuiz {
         MathQuiz::with_subjects(maker, EnglishQuestionMaker::new(0), 0, 0)
     }
 
-    /// 수학과 영어를 섞는 창. `english_percent`가 0이면 수학만, 100이면 영어만.
-    /// 수학·영어 고르기는 `game_seed`로 따로 굴려서 다른 뽑기가 바뀌지 않는다.
+    /// 수학과 영어만 섞는 창 (새 문제 없음). `english_percent`가 0이면 수학만, 100이면 영어만.
     pub fn with_subjects(
         maker: MathQuestionMaker,
         english_maker: EnglishQuestionMaker,
         game_seed: u32,
         english_percent: u32,
     ) -> MathQuiz {
+        let puzzle_maker = PuzzleQuestionMaker::with_kinds(game_seed, &[]);
+        MathQuiz::with_mix(maker, english_maker, puzzle_maker, game_seed, [100u32.saturating_sub(english_percent), english_percent, 0])
+    }
+
+    /// 수학·영어·새 문제를 `mix` = [수학, 영어, 새 문제] 비율로 섞는 창. 0이면 그 쪽은 나오지 않는다. 셋 다 0이면 수학만.
+    /// 종류 고르기는 `game_seed`로 따로 굴려서 다른 뽑기가 바뀌지 않는다.
+    pub fn with_mix(
+        maker: MathQuestionMaker,
+        english_maker: EnglishQuestionMaker,
+        puzzle_maker: PuzzleQuestionMaker,
+        game_seed: u32,
+        mix: [u32; 3],
+    ) -> MathQuiz {
         MathQuiz {
             maker,
             question: None,
             english_maker,
             english: None,
+            puzzle_maker,
+            puzzle: None,
             subject_random: SeededRandom::new(game_seed ^ QUIZ_SUBJECT_SEED_MIX),
-            english_percent,
+            mix,
             crossed_out: [false; ENGLISH_CHOICE_COUNT],
             typed: String::new(),
             wrong_count: 0,
@@ -245,10 +267,18 @@ impl MathQuiz {
         self.english.as_ref()
     }
 
-    /// 지금 열린 문제가 수학인지 영어인지. 닫혀 있으면 None.
+    /// 지금 열려 있는 새 문제 (D116). 닫혀 있거나 수학·영어 문제가 열려 있으면 None.
+    /// 고르기면 `pick_choice(칸)`, 숫자 입력이면 숫자판(`press_digit`·`erase`·`submit`)으로 답한다.
+    pub fn puzzle_question(&self) -> Option<&PuzzleQuestion> {
+        self.puzzle.as_ref()
+    }
+
+    /// 지금 열린 문제가 수학인지 영어인지 새 문제인지. 닫혀 있으면 None.
     pub fn subject(&self) -> Option<QuizSubject> {
         if self.english.is_some() {
             Some(QuizSubject::English)
+        } else if self.puzzle.is_some() {
+            Some(QuizSubject::Puzzle)
         } else if self.question.is_some() {
             Some(QuizSubject::Math)
         } else {
@@ -261,27 +291,52 @@ impl MathQuiz {
         self.subject().is_some()
     }
 
-    /// 영어 문제에서 이 자리(0~3)의 보기가 틀려서 흐려졌는지. 흐려진 보기는 다시 골라도 아무 일이 없다.
+    /// 고르기 문제(영어·새 문제)에서 이 자리(0~3)의 보기가 틀려서 흐려졌는지. 흐려진 보기는 다시 골라도 아무 일이 없다.
     pub fn is_crossed_out(&self, slot: usize) -> bool {
-        self.english.is_some() && self.crossed_out.get(slot).copied().unwrap_or(false)
+        self.choice_answer().is_some() && self.crossed_out.get(slot).copied().unwrap_or(false)
     }
 
-    /// 두 번 다 틀린 문제가 닫힐 때 줄어드는 체력 (수학 `MATH_WRONG_HP_LOSS`, 영어 `ENGLISH_WRONG_HP_LOSS`).
+    /// 두 번 다 틀린 문제가 닫힐 때 줄어드는 체력 (수학 `MATH_WRONG_HP_LOSS`, 영어 `ENGLISH_WRONG_HP_LOSS`, 새 문제 `PUZZLE_WRONG_HP_LOSS`).
     pub fn wrong_hp_loss(&self) -> u32 {
         if self.english.is_some() {
             ENGLISH_WRONG_HP_LOSS
+        } else if self.puzzle.is_some() {
+            PUZZLE_WRONG_HP_LOSS
         } else {
             MATH_WRONG_HP_LOSS
         }
     }
 
-    /// 한 문제의 기회 (수학 `MATH_TRIES`, 영어 `ENGLISH_TRIES`).
+    /// 한 문제의 기회 (수학 `MATH_TRIES`, 영어 `ENGLISH_TRIES`, 새 문제는 고르기 `PUZZLE_CHOICE_TRIES`·숫자 `PUZZLE_TYPE_TRIES`).
     fn tries(&self) -> u32 {
         if self.english.is_some() {
             ENGLISH_TRIES
+        } else if let Some(puzzle) = &self.puzzle {
+            if puzzle.is_choice() {
+                PUZZLE_CHOICE_TRIES
+            } else {
+                PUZZLE_TYPE_TRIES
+            }
         } else {
             MATH_TRIES
         }
+    }
+
+    /// 고르기 문제(영어·새 문제 고르기)가 열려 있으면 (정답 자리, 칸 수).
+    fn choice_answer(&self) -> Option<(usize, usize)> {
+        if let Some(english) = &self.english {
+            return Some((english.answer, ENGLISH_CHOICE_COUNT));
+        }
+        let puzzle = self.puzzle.as_ref()?;
+        Some((puzzle.answer_slot()?, puzzle.choice_count()))
+    }
+
+    /// 숫자로 답하는 문제(수학·새 문제 숫자 입력)가 열려 있으면 정답.
+    fn typed_answer(&self) -> Option<u32> {
+        if let Some(question) = &self.question {
+            return Some(question.answer);
+        }
+        self.puzzle.as_ref()?.answer_number()
     }
 
     /// 지금까지 넣은 숫자 (예: "12"). 비어 있을 수 있다.
@@ -317,6 +372,20 @@ impl MathQuiz {
                 MathResult::Right => MATH_RIGHT_TEXT.to_string(),
                 MathResult::TryAgain => MATH_TRY_AGAIN_TEXT.to_string(),
                 MathResult::Wrong => ENGLISH_WRONG_TEXT.replace('□', english.answer_word().word),
+            });
+        }
+        if let Some(puzzle) = &self.puzzle {
+            return Some(match self.result? {
+                MathResult::Right => MATH_RIGHT_TEXT.to_string(),
+                MathResult::TryAgain => MATH_TRY_AGAIN_TEXT.to_string(),
+                MathResult::Wrong => match puzzle.answer_number() {
+                    Some(number) => MATH_WRONG_TEXT.replace("□이야", &format!("{number}{}", iya_after(number))),
+                    // 시소 물건은 "도끼야"·"칼이야", 나머지 칸은 "나 칸이야"
+                    None if matches!(puzzle.picture, PuzzlePicture::Seesaws { .. }) => {
+                        PUZZLE_WRONG_TEXT.replace('□', &with_particle(&puzzle.answer_label(), "이야", "야"))
+                    }
+                    None => PUZZLE_WRONG_SLOT_TEXT.replace('□', &puzzle.answer_label()),
+                },
             });
         }
         let answer = self.question.as_ref()?.answer;
@@ -355,14 +424,14 @@ impl MathQuiz {
             return None;
         }
         let typed: u32 = self.typed.parse().ok()?;
-        let answer = self.question.as_ref()?.answer;
+        let answer = self.typed_answer()?;
         self.typed.clear();
         let result = if typed == answer {
             self.result_seconds_left = MATH_RIGHT_SHOW_SECONDS;
             MathResult::Right
         } else {
             self.wrong_count += 1;
-            if self.wrong_count >= MATH_TRIES {
+            if self.wrong_count >= self.tries() {
                 self.result_seconds_left = MATH_WRONG_SHOW_SECONDS;
                 MathResult::Wrong
             } else {
@@ -382,12 +451,12 @@ impl MathQuiz {
         self.submit()
     }
 
-    /// 영어 문제에서 보기 하나를 골랐다 (`slot` 0~3, 숫자 키 1~4). 맞힘·정답 글을 보여 주는 중이거나,
-    /// 흐려진 보기거나, 영어 문제가 아니면 None. 틀리면 그 보기가 흐려진다.
-    /// 틀린 횟수가 `ENGLISH_TRIES`가 되면 `Wrong`이고, 체력은 정답 글이 닫힐 때 `Game`이 줄인다.
+    /// 고르기 문제(영어, 새 문제의 고르기)에서 보기 하나를 골랐다 (`slot` 0~3, 숫자 키 1~4). 맞힘·정답 글을 보여 주는 중이거나,
+    /// 흐려진 보기거나, 칸이 없거나, 고르기 문제가 아니면 None. 틀리면 그 보기가 흐려진다.
+    /// 틀린 횟수가 기회(영어 `ENGLISH_TRIES`, 새 문제 `PUZZLE_CHOICE_TRIES`)가 되면 `Wrong`이고, 체력은 정답 글이 닫힐 때 `Game`이 줄인다.
     pub fn pick_choice(&mut self, slot: usize) -> Option<MathResult> {
-        let answer = self.english.as_ref()?.answer;
-        if self.is_showing_end_text() || slot >= ENGLISH_CHOICE_COUNT || self.crossed_out[slot] {
+        let (answer, count) = self.choice_answer()?;
+        if self.is_showing_end_text() || slot >= count || self.crossed_out[slot] {
             return None;
         }
         let result = if slot == answer {
@@ -396,7 +465,7 @@ impl MathQuiz {
         } else {
             self.crossed_out[slot] = true;
             self.wrong_count += 1;
-            if self.wrong_count >= ENGLISH_TRIES {
+            if self.wrong_count >= self.tries() {
                 self.result_seconds_left = MATH_WRONG_SHOW_SECONDS;
                 MathResult::Wrong
             } else {
@@ -410,17 +479,16 @@ impl MathQuiz {
     /// 시험용: 수학이든 영어든 지금 문제를 맞힌다.
     #[cfg(test)]
     pub fn answer_right(&mut self) -> Option<MathResult> {
-        if let Some(english) = &self.english {
-            let slot = english.answer;
+        if let Some((slot, _)) = self.choice_answer() {
             return self.pick_choice(slot);
         }
-        let answer = self.question.as_ref()?.answer;
+        let answer = self.typed_answer()?;
         self.type_and_submit(answer)
     }
 
-    /// 수학 문제가 열려 있고 맞힘·정답 글을 보여 주는 중이 아니면 숫자를 넣을 수 있다.
+    /// 숫자로 답하는 문제(수학, 새 문제 숫자 입력)가 열려 있고 맞힘·정답 글을 보여 주는 중이 아니면 숫자를 넣을 수 있다.
     fn can_type(&self) -> bool {
-        self.question.is_some() && !self.is_showing_end_text()
+        self.typed_answer().is_some() && !self.is_showing_end_text()
     }
 
     /// 맞힘이나 정답 글을 보여 주는 중 (곧 닫힌다).
@@ -439,11 +507,15 @@ impl MathQuiz {
             return;
         }
         self.waiting -= 1;
-        // 수학·영어 고르기는 비율과 상관없이 한 번 굴린다 → 같은 시드면 같은 차례.
-        let roll = (self.subject_random.next_unit() * 100.0) as u32;
-        // 영어 낱말이 모자라서 문제를 못 만들면 수학 문제를 낸다.
-        self.english = if roll < self.english_percent { self.english_maker.next() } else { None };
-        self.question = if self.english.is_none() { self.maker.next() } else { None };
+        // 종류 고르기는 비율과 상관없이 한 번 굴린다 → 같은 시드면 같은 차례.
+        // 0 ~ 합 사이의 수가 영어 몫이면 영어, 그 다음 새 문제 몫이면 새 문제, 나머지는 수학.
+        let [math, english, puzzle] = self.mix;
+        let total = (math + english + puzzle).max(1);
+        let roll = (self.subject_random.next_unit() * total as f32) as u32;
+        // 영어 낱말이 모자라거나 새 문제를 못 만들면 수학 문제를 낸다.
+        self.english = if roll < english { self.english_maker.next() } else { None };
+        self.puzzle = if self.english.is_none() && roll >= english && roll < english + puzzle { self.puzzle_maker.next() } else { None };
+        self.question = if self.english.is_none() && self.puzzle.is_none() { self.maker.next() } else { None };
         self.crossed_out = [false; ENGLISH_CHOICE_COUNT];
         self.typed.clear();
         self.wrong_count = 0;
@@ -460,6 +532,7 @@ impl MathQuiz {
         }
         self.question = None;
         self.english = None;
+        self.puzzle = None;
         self.result = None;
         Some(result)
     }

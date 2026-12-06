@@ -19,6 +19,7 @@ pub mod math;
 pub mod mission;
 pub mod pause;
 pub mod places;
+pub mod puzzle;
 pub mod qa;
 pub mod screen;
 pub mod screens;

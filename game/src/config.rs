@@ -489,8 +489,12 @@ pub const MATH_SUBTRACT_STORIES: &[&str] = &[
 // 나오는 때, 멈춤, 맞힘·정답 글 시간(MATH_RIGHT_SHOW_SECONDS, MATH_WRONG_SHOW_SECONDS),
 // 제목, 미스의 말, 남은 기회 글은 수학 문제와 같은 값을 쓴다.
 
-/// 임시-56 잠깐 퀴즈가 열릴 때 영어 문제가 나올 확률 (%). 나머지는 수학. 0이면 수학만, 100이면 영어만.
-pub const ENGLISH_QUIZ_PERCENT: u32 = 50;
+/// 임시-198 (D116) 잠깐 퀴즈가 열릴 때 수학 : 영어 : 새 문제의 비율. 40 : 30 : 30.
+/// 합이 100이 아니면 비율대로 나눈다. 0이면 그 쪽은 나오지 않고, 하나만 100이면 그것만 나온다.
+/// (옛 임시-56은 영어 50%였다. D116으로 30%가 되었다.)
+pub const QUIZ_MATH_PERCENT: u32 = 40;
+pub const QUIZ_ENGLISH_PERCENT: u32 = 30;
+pub const QUIZ_PUZZLE_PERCENT: u32 = 30;
 /// 임시-58 영어 문제 한 문제의 기회 (부모님 확정)
 pub const ENGLISH_TRIES: u32 = 2;
 /// 임시-58 두 번 다 틀리면 줄어드는 체력. 갑옷이어도 준다 (수학과 같다)
@@ -505,6 +509,102 @@ pub const ENGLISH_PICTURE_TO_WORD_ASK_TEXT: &str = "이 그림은 영어로 뭘�
 pub const ENGLISH_WORD_TO_PICTURE_ASK_TEXT: &str = "이 낱말에 맞는 그림은?";
 /// 임시-58 두 번 다 틀렸을 때 글. □에 정답 낱말이 들어간다 ("너무 아쉽다! 정답은 Kite 야")
 pub const ENGLISH_WRONG_TEXT: &str = "너무 아쉽다! 정답은 □ 야";
+
+// ---- D116 잠깐 퀴즈 새 문제 5종류 (US-141~146, [임시-193]~[임시-205]) ----
+// 창 모양, 제목, 미스의 말, 맞힘·정답 글과 그 시간, 남은 기회 글은 수학과 같은 값을 쓴다.
+// 문제 글은 한 문제에 60자 이하, 쉬운 한글이다. 글 속 {…} 자리는 `logic/puzzle.rs`가 채운다.
+
+/// 새 문제용 주사위. 수학·영어·상자·무기 뽑기와 따로 굴리려고 게임 시드에 섞는 값 (임시-194)
+pub const PUZZLE_SEED_MIX: u32 = 0x5EED_0116;
+/// 종류마다 켜고 끈다. false면 그 종류는 나오지 않는다 (임시-199)
+pub const PUZZLE_LENGTH_ON: bool = true;
+pub const PUZZLE_TOWER_ON: bool = true;
+pub const PUZZLE_SEESAW_ON: bool = true;
+pub const PUZZLE_CUP_ON: bool = true;
+pub const PUZZLE_AREA_ON: bool = true;
+/// 임시-195 고르기 문제의 기회(영어와 같다)와 숫자 입력 문제의 기회(수학과 같다), 끝까지 틀리면 줄어드는 체력
+pub const PUZZLE_CHOICE_TRIES: u32 = 2;
+pub const PUZZLE_TYPE_TRIES: u32 = 3;
+pub const PUZZLE_WRONG_HP_LOSS: u32 = 2;
+/// 임시-200 고르기 칸 이름 (PC는 숫자 키 1~4로도 고른다. 가=1). Jua 글꼴에 ㉮㉯㉰㉱가 없어서 가나다라를 쓴다.
+pub const PUZZLE_CHOICE_LABELS: [&str; 4] = ["가", "나", "다", "라"];
+/// 고르기 문제를 끝까지 틀렸을 때 글. □에 칸 이름이 들어간다 ("너무 아쉽다! 정답은 나 칸이야")
+pub const PUZZLE_WRONG_SLOT_TEXT: &str = "너무 아쉽다! 정답은 □ 칸이야";
+/// 시소 문제를 끝까지 틀렸을 때 글. □에 물건 이름과 "야"/"이야"가 들어간다 ("너무 아쉽다! 정답은 도끼야")
+pub const PUZZLE_WRONG_TEXT: &str = "너무 아쉽다! 정답은 □";
+/// 문제를 만들다 조건에 안 맞으면 다시 만드는 최대 횟수. 넘으면 그 문제는 건너뛰고 수학 문제를 낸다.
+pub const PUZZLE_MAKE_TRIES: u32 = 500;
+/// 문제에 나오는 이름: 미스, 카스테라, 팀 친구들 (수학 문제와 같다)
+pub const PUZZLE_NAMES: &[&str] = MATH_STORY_NAMES;
+
+/// 임시-201 (US-141) 길이 말 단서: 막대 수(3~4), 길이 범위(칸), 막대에 붙는 물건 이름 (막대 수보다 많거나 같게)
+pub const PUZZLE_BAR_COUNT: usize = 4;
+pub const PUZZLE_BAR_LENGTH_RANGE: (u32, u32) = (2, 12);
+pub const PUZZLE_BAR_ITEMS: &[&str] = &["칼", "도끼", "총", "곡괭이"];
+/// 묻는 말 앞에 붙는 주인 이름 ("미스의 칼은"). 문제 글이 60자 안에 들도록 이름이 긴 카스테라는 뺐다.
+pub const PUZZLE_BAR_OWNERS: &[&str] = &["미스", "니로", "엘리", "로건", "수산나", "헤일리", "밥", "케빈"];
+/// 단서 문장. {a:은}은 "칼은"/"도끼는", {b}·{c}는 이름 그대로.
+pub const PUZZLE_BAR_LONGER_CLUE: &str = "{a:은} {b}보다 길어요.";
+pub const PUZZLE_BAR_SHORTER_CLUE: &str = "{a:은} {b}보다 짧아요.";
+/// 막대가 3개일 때 한 문장 단서: 가운데 물건 a는 b보다 길고 c보다 짧다
+pub const PUZZLE_BAR_MIDDLE_CLUE: &str = "{a:은} {b}보다 길고 {c}보다 짧아요.";
+/// 묻는 말 틀 ({주인}은 미스나 팀 이름). 단서 뒤에 붙는다.
+pub const PUZZLE_BAR_ASK_TEXTS: &[&str] =
+    &["{주인}의 {물건:은} 어느 칸일까요?", "{주인}의 {물건:은} 어느 쪽일까요?", "{주인}의 {물건:을} 찾아 볼까요?"];
+
+/// 임시-202 (US-142) 키 칸 세기: 탑 높이 범위와 두 탑의 높이 차 범위 (칸)
+pub const PUZZLE_TOWER_HEIGHT_RANGE: (u32, u32) = (4, 7);
+pub const PUZZLE_TOWER_DIFF_RANGE: (u32, u32) = (1, 3);
+/// 묻는 말 틀. {높은}은 더 높은 탑 주인, {낮은}은 낮은 탑 주인
+pub const PUZZLE_TOWER_ASK_TEXTS: &[&str] = &[
+    "{높은}의 탑이 {낮은}의 탑보다 몇 칸 더 높을까요?",
+    "{높은}의 탑은 {낮은}의 탑보다 몇 칸 더 높을까요?",
+    "{낮은}의 탑보다 {높은}의 탑은 몇 칸 더 높을까요?",
+];
+
+/// 임시-203 (US-143) 무게 시소: 물건 목록, 한 문제의 물건 수(보기 수)와 시소 수 (시소 수 = 물건 수 - 1)
+/// 부모 결정(2026-12-06): 시소에는 물건 대신 게임 캐릭터를 올린다. 이미 그림이 있는 무섭지 않은 캐릭터만 쓴다.
+pub const PUZZLE_SEESAW_ITEMS: &[&str] = &["니로", "엘리", "로건", "미스", "카스테라"];
+/// 위 이름과 같은 차례의 그림 (이름, 그림 이름). 그림 이름: "character:Niro"는 `characters.png`의 그 캐릭터 손그림
+/// (`CharacterKind::name()`), 나머지는 `assets/sprites/` 안의 파일 이름. 카스테라는 둥근 좀비 카스테라 그림.
+pub const PUZZLE_SEESAW_PICTURES: &[(&str, &str)] = &[
+    ("니로", "character:Niro"),
+    ("엘리", "character:Ellie"),
+    ("로건", "character:Logan"),
+    ("미스", "miss.png"),
+    ("카스테라", "zombie-round.png"),
+];
+pub const PUZZLE_SEESAW_ITEM_COUNT: usize = 4;
+pub const PUZZLE_SEESAW_COUNT: usize = 3;
+pub const PUZZLE_SEESAW_ASK_TEXTS: &[&str] = &[
+    "시소를 보고 가장 무거운 것을 찾아요. 어느 것일까요?",
+    "시소가 이렇게 기울었어요. 가장 무거운 것은 무엇일까요?",
+    "가장 무거운 것은 어느 것일까요?",
+];
+
+/// 임시-204 (US-144) 들이: 컵 수(3~4), 컵 폭 범위, 컵 높이 범위 (칸). 물높이는 1칸 ~ 컵 높이. 물의 양 = 폭 × 물높이
+pub const PUZZLE_CUP_COUNT: usize = 4;
+pub const PUZZLE_CUP_WIDTH_RANGE: (u32, u32) = (2, 5);
+pub const PUZZLE_CUP_HEIGHT_RANGE: (u32, u32) = (4, 8);
+pub const PUZZLE_CUP_ASK_TEXTS: &[&str] = &[
+    "물이 가장 많은 컵은 어느 컵일까요?",
+    "물이 제일 많이 담긴 컵은 어느 것일까요?",
+    "물을 가장 많이 담은 컵을 찾아 볼까요?",
+];
+
+/// 임시-205 (US-145) 넓이: 고르기와 숫자 입력이 나오는 비율 (고르기 %), 모양 수, 온칸 범위, 반칸 최대 개수(짝수), 격자 칸 수
+/// 온칸 1개 = 1칸, 반칸 2개 = 1칸.
+pub const PUZZLE_AREA_CHOOSE_PERCENT: u32 = 50;
+pub const PUZZLE_AREA_SHAPE_COUNT: usize = 4;
+pub const PUZZLE_AREA_FULL_RANGE: (u32, u32) = (0, 12);
+pub const PUZZLE_AREA_HALF_MAX: u32 = 8;
+pub const PUZZLE_AREA_GRID: (u32, u32) = (6, 5);
+/// 고르기 문제 중 이만큼(%)은 "칠한 칸이 가장 많은 모양이 정답이 아닌" 문제로 일부러 만든다 (반칸 때문에)
+pub const PUZZLE_AREA_TRAP_PERCENT: u32 = 50;
+pub const PUZZLE_AREA_CHOOSE_ASK_TEXTS: &[&str] = &["가장 넓은 모양은 어느 것일까요?", "넓이가 가장 큰 모양은 어느 것일까요?"];
+pub const PUZZLE_AREA_TYPE_ASK_TEXTS: &[&str] = &["색칠한 모양은 몇 칸일까요?", "온칸과 반칸을 세면 모두 몇 칸일까요?"];
+/// 문제 아래 작은 글 (로건이 그릴지 정한다)
+pub const PUZZLE_AREA_HINT_TEXT: &str = "반쪽 2개는 1칸";
 
 /// 임시-60 Tree는 그림 파일 대신 게임의 나무 그림(코드로 그린 것)을 쓴다. 로건은 이 이름을 보면 나무를 그린다.
 pub const ENGLISH_GAME_TREE_PICTURE: &str = "game-tree";

@@ -21,6 +21,9 @@ pub fn open_window(game: &Game, bag_open: bool) -> Option<TipWindow> {
     match game.math.subject() {
         Some(QuizSubject::Math) => Some(TipWindow::MathQuiz),
         Some(QuizSubject::English) => Some(TipWindow::EnglishQuiz),
+        // 새 문제(D116)는 새 안내 글 없이 같은 모양의 창 카드를 쓴다: 숫자 입력은 수학 카드, 고르기는 영어(고르기) 카드.
+        Some(QuizSubject::Puzzle) if game.math.puzzle_question().is_some_and(|q| q.is_choice()) => Some(TipWindow::EnglishQuiz),
+        Some(QuizSubject::Puzzle) => Some(TipWindow::MathQuiz),
         None if game.crafting.is_open() => Some(TipWindow::Crafting),
         None if game.shop.is_open() => Some(TipWindow::Shop),
         None if bag_open => Some(TipWindow::Bag),

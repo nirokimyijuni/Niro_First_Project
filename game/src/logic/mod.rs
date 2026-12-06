@@ -18,6 +18,7 @@ pub mod mission;
 pub mod monster;
 pub mod player;
 pub mod practice;
+pub mod puzzle;
 pub mod records;
 pub mod settings;
 pub mod shop;

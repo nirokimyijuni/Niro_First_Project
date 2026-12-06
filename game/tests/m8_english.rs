@@ -44,10 +44,10 @@ fn are_confusing(a: &str, b: &str) -> bool {
     ENGLISH_CONFUSING_GROUPS.iter().any(|group| group.contains(&a) && group.contains(&b))
 }
 
-// ---- 수학과 영어 고르기 [임시-56] ----
+// ---- 수학·영어·새 문제 고르기 [임시-56] → D116 [임시-198]로 영어 30% ----
 
 #[test]
-fn english_is_about_half_of_the_first_quizzes_for_1000_seeds() {
+fn english_is_about_30_percent_of_the_first_quizzes_for_1000_seeds() {
     let mut english = 0;
     for seed in 0..SEEDS {
         let mut g = Game::on_world(CharacterKind::Niro, seed, World::m1());
@@ -55,12 +55,12 @@ fn english_is_about_half_of_the_first_quizzes_for_1000_seeds() {
         g.math.open_next_waiting();
         match g.math.subject() {
             Some(QuizSubject::English) => english += 1,
-            Some(QuizSubject::Math) => {}
+            Some(QuizSubject::Math | QuizSubject::Puzzle) => {}
             None => panic!("seed {seed}: 문제가 열려야 한다"),
         }
     }
-    assert_eq!(ENGLISH_QUIZ_PERCENT, 50, "부모님 확정: 반반");
-    assert!((450..=550).contains(&english), "영어 {english}개 / 1000");
+    assert_eq!(QUIZ_ENGLISH_PERCENT, 30, "D116: 영어는 30%");
+    assert!((250..=350).contains(&english), "영어 {english}개 / 1000");
 }
 
 fn subjects_with_percent(percent: u32) -> Vec<QuizSubject> {

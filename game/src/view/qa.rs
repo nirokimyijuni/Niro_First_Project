@@ -7,6 +7,9 @@ use super::hud::draw_pill;
 use super::screen::{VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::text::TextPainter;
 use crate::config::DAYS_TO_CLEAR;
+use crate::logic::english::EnglishQuestionMaker;
+use crate::logic::math::{MathQuestionMaker, MathQuiz};
+use crate::logic::puzzle::{PuzzleKind, PuzzleQuestionMaker};
 use crate::logic::boxes::{BoxMonster, Surprise, SurpriseDice};
 use crate::logic::game::Game;
 use crate::logic::gathering::Material;
@@ -31,8 +34,10 @@ const DICE_TRIES: u32 = 2000;
 /// 상점·문제·제작대·멈춤 창이 열려 있으면 그리지도 받지도 않는다 (창의 칸·버튼을 가리지 않게).
 pub const QA_BADGE: Rect = Rect::new(VIRTUAL_WIDTH - 104.0, 248.0, 92.0, 52.0);
 const PANEL: Rect = Rect::new(80.0, 40.0, 800.0, 460.0);
-const CELL_W: f32 = 370.0;
-const CELL_H: f32 = 70.0;
+const CELL_W: f32 = 244.0;
+const CELL_H: f32 = 58.0;
+/// 새 문제 보기 단축이 쓰는 시드 (누를 때마다 하나씩 올라서 다른 문제가 나온다)
+static QUIZ_SEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QaAction {
@@ -46,11 +51,19 @@ pub enum QaAction {
     ToBox,
     BoxMonsterNext,
     BoxItemNext,
+    /// 새 문제 5종류를 하나씩 바로 본다 (숫자 키 없음, 표를 눌러서만). 누르면 그 종류만 나오는 문제 창이 바로 열린다.
+    QuizBars,
+    QuizTowers,
+    QuizSeesaws,
+    QuizCups,
+    QuizShapes,
+    /// 문제 종류를 원래대로 (수학 : 영어 : 새 문제 섞기)
+    QuizNormal,
 }
 
 impl QaAction {
     /// 숫자 키 순서 (1~9, 0)
-    pub const ALL: [QaAction; 10] = [
+    pub const ALL: [QaAction; 16] = [
         QaAction::Coins,
         QaAction::Materials,
         QaAction::Items,
@@ -61,6 +74,12 @@ impl QaAction {
         QaAction::ToBox,
         QaAction::BoxMonsterNext,
         QaAction::BoxItemNext,
+        QaAction::QuizBars,
+        QaAction::QuizTowers,
+        QaAction::QuizSeesaws,
+        QaAction::QuizCups,
+        QaAction::QuizShapes,
+        QaAction::QuizNormal,
     ];
 
     pub fn label(self) -> &'static str {
@@ -75,10 +94,29 @@ impl QaAction {
             QaAction::ToBox => "8 상자 앞 (도끼)",
             QaAction::BoxMonsterNext => "9 다음 상자=몬스터",
             QaAction::BoxItemNext => "0 다음 상자=아이템",
+            QaAction::QuizBars => "퀴즈: 막대 길이",
+            QaAction::QuizTowers => "퀴즈: 탑 칸 세기",
+            QaAction::QuizSeesaws => "퀴즈: 시소",
+            QaAction::QuizCups => "퀴즈: 컵 물",
+            QaAction::QuizShapes => "퀴즈: 넓이 모양",
+            QaAction::QuizNormal => "퀴즈 섞기 원래대로",
         }
     }
 
-    fn key(self) -> KeyCode {
+    /// 퀴즈 보기 단축이면 그 문제 종류.
+    fn quiz_kind(self) -> Option<PuzzleKind> {
+        match self {
+            QaAction::QuizBars => Some(PuzzleKind::LengthClue),
+            QaAction::QuizTowers => Some(PuzzleKind::TowerGap),
+            QaAction::QuizSeesaws => Some(PuzzleKind::Seesaw),
+            QaAction::QuizCups => Some(PuzzleKind::Cups),
+            QaAction::QuizShapes => Some(PuzzleKind::Area),
+            _ => None,
+        }
+    }
+
+    /// 숫자 키 (Shift+). 앞 열 개만 있고, 퀴즈 보기는 표를 눌러서만 한다.
+    fn key(self) -> Option<KeyCode> {
         const KEYS: [KeyCode; 10] = [
             KeyCode::Key1,
             KeyCode::Key2,
@@ -91,13 +129,14 @@ impl QaAction {
             KeyCode::Key9,
             KeyCode::Key0,
         ];
-        KEYS[QaAction::ALL.iter().position(|a| *a == self).unwrap_or(0)]
+        let position = QaAction::ALL.iter().position(|a| *a == self)?;
+        KEYS.get(position).copied()
     }
 }
 
-/// QA 창의 칸 자리 (가상 좌표): 두 줄로 다섯 칸씩
+/// QA 창의 칸 자리 (가상 좌표): 세 줄로 여섯 칸씩
 pub fn cell_rect(i: usize) -> Rect {
-    let (col, row) = ((i / 5) as f32, (i % 5) as f32);
+    let (col, row) = ((i / 6) as f32, (i % 6) as f32);
     Rect::new(PANEL.x + 20.0 + col * (CELL_W + 20.0), PANEL.y + 64.0 + row * (CELL_H + 8.0), CELL_W, CELL_H)
 }
 
@@ -125,7 +164,7 @@ impl Qa {
         if !super::input::shift_down() {
             return None;
         }
-        QaAction::ALL.into_iter().find(|a| is_key_pressed(a.key()))
+        QaAction::ALL.into_iter().find(|a| a.key().is_some_and(is_key_pressed))
     }
 
     /// "QA" 표를 눌렀는지. 꺼져 있으면 늘 false.
@@ -207,7 +246,32 @@ pub fn apply(game: &mut Game, action: QaAction) {
         }
         QaAction::BoxMonsterNext => set_next_surprise(game, Surprise::Monster),
         QaAction::BoxItemNext => set_next_surprise(game, Surprise::Item),
+        QaAction::QuizNormal => game.math = MathQuiz::new(next_quiz_seed()),
+        quiz => {
+            if let Some(kind) = quiz.quiz_kind() {
+                open_puzzle(game, kind);
+            }
+        }
     }
+}
+
+fn next_quiz_seed() -> u32 {
+    QUIZ_SEED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 그 종류의 새 문제만 나오는 문제 창을 바로 연다 (규칙은 logic이 한다: 창 열기, 기회, 결과 글).
+/// 열려 있던 문제 창은 버린다. 다시 누르면 다른 문제가 나온다. "퀴즈 섞기 원래대로"로 되돌린다.
+fn open_puzzle(game: &mut Game, kind: PuzzleKind) {
+    let seed = next_quiz_seed();
+    game.math = MathQuiz::with_mix(
+        MathQuestionMaker::new(seed),
+        EnglishQuestionMaker::new(seed),
+        PuzzleQuestionMaker::with_kinds(seed, &[kind]),
+        seed,
+        [0, 0, 100],
+    );
+    game.math.add_waiting();
+    game.math.open_next_waiting();
 }
 
 /// 시계를 앞으로만 돌려 `day`일째 `night`(낮/밤) 구간의 끝 `seconds_left`초 전에 둔다. 이미 지났으면 그대로.
@@ -275,7 +339,9 @@ pub fn draw_menu(text: &TextPainter, qa: &Qa) {
     for (i, a) in QaAction::ALL.into_iter().enumerate() {
         let r = cell_rect(i);
         draw_pill(r.x, r.y, r.w, r.h, Color::new(0.75, 0.10, 0.55, 1.0));
-        text.centered(a.label(), r.center().x, r.center().y + 11.0, 30.0, WHITE);
+        // 칸에 안 들어가는 긴 글은 글자를 줄인다
+        let size = (30.0_f32).min(30.0 * (r.w - 16.0) / text.width(a.label(), 30.0).max(1.0));
+        text.centered(a.label(), r.center().x, r.center().y + size * 0.36, size, WHITE);
     }
 }
 

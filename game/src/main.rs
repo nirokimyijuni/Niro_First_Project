@@ -856,7 +856,7 @@ async fn main() {
                 let today = (!today_banner_held(window_up, gathered.popup_showing(), tips.current())).then_some(&*today_banner);
                 screens::draw_play(&assets, &text, game, fast_forward_now(*fast_forward, *ff_by_hand, game.tutorial.state()), effects, ended.as_ref(), touch_mode, gathered, bag, view::window_tip::bottom(tips.current()), today);
                 if ended.is_none() && game.math.is_open() {
-                    draw_math(&text, &game.math, &assets.m6.miss, &assets.english);
+                    draw_math(&text, &game.math, &assets);
                     if *paused {
                         // 멈춤 창이 문제 창 위에 뜬다. 이어서 하면 문제 창이 그대로 보인다
                         draw_pause(&text, touch_mode, *pause_pick, (pause_buddy_texture(&assets, *pause_buddy), get_time() as f32), (sound.is_on(), sound.music_percent(), sound.effects_percent()));
