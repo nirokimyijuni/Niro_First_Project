@@ -174,6 +174,15 @@ fn qa_do(game: &mut Game, action: view::qa::QaAction, effects: &mut Effects) {
     }
 }
 
+/// 못 쓰는 까닭 글. "쿵!" 표시가 떠 있거나 몬스터 세계면 위쪽에 놓아서 주인공과 폰 버튼을 가리지 않는다 (BUG-053).
+fn show_why(effects: &mut Effects, game: &Game, why: &'static str) {
+    if game.is_in_monster_world() || view::gather::shows_slam_tag(game) {
+        effects.show_high_now(&[why]);
+    } else {
+        effects.show_message(why);
+    }
+}
+
 fn kind_index(kind: CharacterKind) -> usize {
     CharacterKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
 }
@@ -708,13 +717,13 @@ async fn main() {
                                 for pocket in pockets_to_use(pocket_keys_pressed(), tapped) {
                                     // 쓸 수 없으면 까닭을 짧은 알림으로 (부모님 결정 2026-11-15)
                                     if let Some(why) = use_pocket_or_why(game, pocket) {
-                                        effects.show_message(why);
+                                        show_why(effects, game, why);
                                     }
                                 }
                                 // 도깨비 골 큐브 (US-155): PC는 4, 폰은 큐브 버튼
                                 if cube_key_pressed() || touched.cube_pressed {
                                     if let Some(why) = view::cube::use_cube_by_key(game) {
-                                        effects.show_message(why);
+                                        show_why(effects, game, why);
                                     }
                                 }
                             }
@@ -727,8 +736,8 @@ async fn main() {
                         // 캐기·들어가기·만들기: E 키나 캐기 버튼을 누르고 있는 동안 (임시-16, 임시-17)
                         // 창이 열린 동안에도 실제 누름을 넘긴다: 멈춘 동안은 logic의 forget_mining이 막고, 닫은 뒤 꾹 누른 E를 새 누름으로 보지 않는다 (REVIEW-017 1번)
                         let mine = mine_key_down(up_enter) || touch.is_held(ButtonKind::Mine) || touched.mine_pressed;
-                        // 저승문은 화면이 하얘진 뒤에 들어간다 (US-153). 하얘지는 동안 게임은 멈춘다
-                        let gate_press = effects.white.press(!window_open && game.usable_in_reach() == Some(Usable::Gate), mine, dt);
+                        // 저승문과 돌아가는 문은 화면이 하얘진 뒤에 들어간다 (US-153·159). 하얘지는 동안 게임은 멈춘다
+                        let gate_press = effects.white.press(!window_open && matches!(game.usable_in_reach(), Some(Usable::Gate | Usable::ReturnGate)), mine, dt);
                         game.mine_held = match gate_press {
                             GatePress::AsPressed => mine,
                             GatePress::Hold => false,

@@ -2,12 +2,13 @@
 //! 좌표: 왼쪽 위가 (0, 0), 아래로 갈수록 y가 커진다.
 
 use super::monster::SeededRandom;
+use super::monster_world::MonsterPlace;
 use super::player::Facing;
 use crate::config::{
     BOX_AREA_LEFT, BOX_AREA_RIGHT, BOX_BIG_CHANCE, BOX_BIG_SIZE, BOX_CLEAR_AROUND_CAVE, BOX_CLEAR_AROUND_DOOR,BOX_COUNT_MAX, BOX_COUNT_MIN, BOX_GAP_CHANCE,
     BOX_MIN_GAP, BOX_SMALL_SIZE, CAVE_ENTRANCE_HEIGHT, CAVE_ENTRANCE_WIDTH, CAVE_ENTRANCE_X, CAVE_EXIT_X, CITIZEN_RUN_UP_ROOM, CITIZEN_XS,
     GROUND_Y, HIDE_SPOTS, HOUSE_DOOR_HEIGHT, HOUSE_DOOR_WIDTH, HOUSE_DOOR_X, HOLE_DEPTH, HOLE_LEFT, HOLE_WIDTH, MAP_WIDTH, MONSTER_WORLD_BORDER_X, MONSTER_WORLD_LEFT,
-    MONSTER_WORLD_NAME, MONSTER_WORLD_WIDTH, NO_BOX_MARGIN, PLACE_NAMES, ROCK_STEPS, SCREEN_WIDTH,
+    MONSTER_WORLD_WIDTH, NO_BOX_MARGIN, PLACE_NAMES, ROCK_STEPS, SCREEN_WIDTH,
     TREE_BRANCHES, TREE_HEIGHT, TREE_WIDTH, TREE_XS, WORKBENCH_HEIGHT, WORKBENCH_WIDTH, WORKBENCH_X,
 };
 #[cfg(test)]
@@ -301,7 +302,7 @@ impl World {
         left <= x && x <= left + SCREEN_WIDTH
     }
 
-    /// 월드 `x`가 있는 장소 번호 (`PLACE_NAMES` 순서).
+    /// 원래 맵의 `x`가 있는 장소 번호 (`PLACE_NAMES` 순서). 몬스터 세계는 `MonsterPlace::at`을 쓴다.
     pub fn place_index_at(&self, x: f32) -> usize {
         ((self.wrap_x(x) / SCREEN_WIDTH) as usize).min(PLACE_NAMES.len() - 1)
     }
@@ -309,7 +310,7 @@ impl World {
     /// 월드 `x`가 있는 장소 이름.
     pub fn place_name_at(&self, x: f32) -> &'static str {
         if self.is_monster_world() {
-            return MONSTER_WORLD_NAME;
+            return MonsterPlace::at(x).name();
         }
         PLACE_NAMES[self.place_index_at(x)]
     }

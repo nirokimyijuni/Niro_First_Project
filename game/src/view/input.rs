@@ -46,7 +46,7 @@ pub fn any_key_pressed() -> bool {
 /// ↑가 들어가기·나가기가 되는 곳인지 (부모님 결정 2026-11-15): 집 문, 동굴 입구, 동굴 출구에 닿아 있을 때.
 /// 그때 ↑는 점프가 아니라 들어가기다. 다른 곳의 ↑는 지금처럼 점프다. E로 들어가기도 그대로다.
 pub fn up_enters(usable: Option<Usable>) -> bool {
-    matches!(usable, Some(Usable::HouseDoor | Usable::CaveEntrance | Usable::CaveExit | Usable::Gate))
+    matches!(usable, Some(Usable::HouseDoor | Usable::CaveEntrance | Usable::CaveExit | Usable::Gate | Usable::ReturnGate))
 }
 
 /// 키 상태 → 플레이 입력. `up_enters`면 ↑는 점프가 아니다 (들어가기는 `mine_key_down`).
@@ -292,6 +292,7 @@ mod tests {
     fn up_enters_doors_and_caves_but_jumps_elsewhere() {
         assert!(up_enters(Some(Usable::HouseDoor)) && up_enters(Some(Usable::CaveEntrance)) && up_enters(Some(Usable::CaveExit)));
         assert!(up_enters(Some(Usable::Gate)), "저승문도 ↑로 들어간다 (US-153)");
+        assert!(up_enters(Some(Usable::ReturnGate)), "돌아가는 문도 (US-159)");
         for other in [None, Some(Usable::Tree(0)), Some(Usable::OreLump(0)), Some(Usable::Workbench)] {
             assert!(!up_enters(other), "{other:?}: ↑는 점프");
         }

@@ -18,7 +18,7 @@ use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
 use super::upgrade::keep_words;
 use crate::config::{
-    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, MISS_FOUND_TEXT, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE,
+    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, DIAMOND_PICKAXE_GONE_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, HOT_SEA_TEXT, MISS_FOUND_TEXT, MONSTER_PLACE_ENTERED_TEXTS, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE, RETURN_GATE_OPENED_TEXT,
     DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
@@ -41,6 +41,8 @@ const HAND_SECONDS: f32 = 0.4;
 const LEVEL_UP_SECONDS: f32 = 1.8;
 const MESSAGE_SECONDS: f32 = 2.2;
 const CHEER_SECONDS: f32 = 1.0;
+/// 몬스터 세계 도착 글이 끝나고 도깨비 첫인사까지
+const HELLO_AFTER_WORDS: f32 = 0.2;
 const SMOKE_SECONDS: f32 = 0.6;
 const ZOMBIE_CALL_SECONDS: f32 = 2.0;
 /// 도깨비 첫 인사 말풍선이 보이는 시간, 방망이 휘두르기 효과가 보이는 시간 (US-147)
@@ -242,6 +244,8 @@ pub struct Effects {
     pub upgrade: super::upgrade::UpgradeView,
     /// 저승문이 나타나고 사라지는 진하기 (US-152, `view::gate`)
     pub gate: GateView,
+    /// 몬스터 세계의 돌아가는 문 (US-159). 저승문은 그동안에도 원래 맵에 열려 있어서 따로 센다
+    pub return_gate: GateView,
     /// 몬스터 세계를 오갈 때 하얀 화면 (US-153·157, `view::monster_world`)
     pub white: WhiteOut,
     /// 몬스터 세계에 도착한 뒤 도깨비 첫인사
@@ -290,6 +294,14 @@ impl Effects {
         }
     }
 
+    /// 위쪽 큰 문구를 기다리지 않고 지금 바로 차례로 보여 준다. 기다리던 문구와, 아직 절반도 못 보인 문구는 그 뒤에 보인다 (BUG-053·054).
+    pub fn show_high_now(&mut self, messages: &[&'static str]) {
+        let cut_short = self.message.take().filter(|m| m.high && m.age < MESSAGE_SECONDS / 2.0 || m.is_fresh());
+        let later: Vec<&'static str> = cut_short.into_iter().chain(self.next_messages.drain(..)).map(|m| m.text).filter(|m| !messages.contains(m)).collect();
+        self.show_messages_in_turn(messages, MESSAGE_SECONDS);
+        self.next_messages.extend(later.into_iter().map(|m| Message::high(m, MESSAGE_SECONDS)));
+    }
+
     /// 저승문이나 몬스터 세계의 글이 떠 있다. 그동안 머리 위 표시("캐기", "쿵!")는 쉰다: 글이 표시를 피해 내려가면 주인공과 폰 버튼에 겹친다.
     pub fn world_words_up(&self) -> bool {
         self.message.is_some_and(|m| m.high)
@@ -300,9 +312,30 @@ impl Effects {
         let texts = event.texts();
         self.cube.on_event(event);
         match event {
-            MonsterWorldEvent::AllDefeated { at } | MonsterWorldEvent::CubeMined { at } => {
+            // 광석이 떨어지기 시작하는 바로 그때 보인다. 잡은 마릿수 글은 상과 문 글 뒤로 간다 (BUG-054)
+            MonsterWorldEvent::AllDefeated { at } => {
+                self.burst(BurstKind::Found, at);
+                self.show_high_now(texts);
+                return;
+            }
+            MonsterWorldEvent::CubeMined { at } => {
                 self.burst(BurstKind::Found, at);
                 self.add_messages_in_turn(texts);
+                return;
+            }
+            // `AllDefeated` 바로 뒤에 온다. 광석 → 갑옷 → 문 차례가 되게 갑옷 글 다음에 끼운다 (US-159)
+            MonsterWorldEvent::ReturnGateOpened { at } => {
+                self.return_gate.on_opened();
+                self.burst(BurstKind::Found, at);
+                let place = self.next_messages.iter().position(|m| m.text == DIA_RARELITE_ARMOR_GOT_TEXT).map_or(0, |armor| armor + 1);
+                for (i, text) in texts.iter().enumerate() {
+                    self.next_messages.insert(place + i, Message::high(text, MESSAGE_SECONDS));
+                }
+                return;
+            }
+            // 다리를 지나간 뒤에 나오면 늦다
+            MonsterWorldEvent::HotBridge { .. } => {
+                self.show_high_now(texts);
                 return;
             }
             MonsterWorldEvent::CubeUsed { caught, .. } => {
@@ -315,6 +348,13 @@ impl Effects {
                 self.burst(BurstKind::Spark, at);
                 return;
             }
+            // 아직 못 보인 앞 곳의 이름은 버린다: 벌써 지나온 곳이다
+            MonsterWorldEvent::PlaceEntered { .. } => {
+                self.next_messages.retain(|m| !MONSTER_PLACE_ENTERED_TEXTS.contains(&m.text));
+                self.add_messages_in_turn(texts);
+                self.hello.wait_longer(MESSAGE_SECONDS);
+                return;
+            }
             // 바로 뒤에 `Returned`가 온다. 막 뜬 글이라 돌아온 글 뒤로 간다
             MonsterWorldEvent::LeftOresPutInBag { count } => {
                 self.add_messages_in_turn(&[keep_words(ORES_LEFT_IN_BAG_TEXT.replace("{}", &count.to_string()))]);
@@ -322,13 +362,13 @@ impl Effects {
             }
             MonsterWorldEvent::Arrived { .. } => {
                 self.show_messages_in_turn(texts, MESSAGE_SECONDS);
-                self.hello.start_after(MESSAGE_SECONDS);
+                self.hello.start_after(MESSAGE_SECONDS + HELLO_AFTER_WORDS);
             }
-            MonsterWorldEvent::Returned { .. } => {
+            MonsterWorldEvent::Returned { .. } | MonsterWorldEvent::LeftByGate { .. } => {
                 self.hello.stop();
-                // 같은 프레임에 막 뜬 글("자동차에서 내렸어요" 등)과 아직 못 보인 글은 버리지 않고 맨 뒤에 보여 준다. 전부터 떠 있던 글은 그만 보인다
+                // 같은 프레임에 막 뜬 글("자동차에서 내렸어요" 등)과 아직 못 보인 글은 버리지 않고 맨 뒤에 보여 준다. 전부터 떠 있던 글과 떠난 곳 이야기는 그만 보인다
                 let just_shown = self.message.filter(Message::is_fresh);
-                let not_seen: Vec<&'static str> = just_shown.into_iter().chain(self.next_messages.drain(..)).map(|m| m.text).collect();
+                let not_seen: Vec<&'static str> = just_shown.into_iter().chain(self.next_messages.drain(..)).map(|m| m.text).filter(|m| !is_about_the_left_world(m)).collect();
                 self.show_messages_in_turn(if cleared { &[] } else { texts }, MONSTER_WORLD_WORDS_SECONDS);
                 if !cleared {
                     // 뒤따르는 글도 위쪽에 놓는다. 늘 자리면 "쿵!" 표시를 피해 내려가 주인공과 폰 버튼을 가린다 (BUG-052)
@@ -342,6 +382,8 @@ impl Effects {
         self.pops = CoinPops::default();
         self.boxes = BoxView::default();
         self.cube = CubeView::default();
+        // 같은 밤에 다시 들어왔으면 돌아가는 문이 벌써 열려 있다. 그때는 여는 소식이 오지 않는다 (US-159)
+        self.return_gate = GateView::ready();
         self.zombie_call = None;
         self.dokkaebi_call = None;
     }
@@ -475,6 +517,7 @@ impl Effects {
         self.mission.update(dt);
         self.upgrade.update(dt);
         self.gate.update(dt);
+        self.return_gate.update(dt);
         self.hello.update(dt);
         self.cube.update(dt, self.world_words_up());
         self.hurt = self.hurt.map(|(amount, age)| (amount, age + dt)).filter(|(_, age)| *age < HURT_SHRINK_SECONDS);
@@ -685,6 +728,11 @@ impl Effects {
             }
         }
     }
+}
+
+/// 몬스터 세계에 있을 때만 맞는 글: 곳 이름, 뜨거운 다리, 돌아가는 문. 원래 맵으로 돌아온 뒤에는 보이지 않는다.
+fn is_about_the_left_world(text: &str) -> bool {
+    text == HOT_SEA_TEXT || text == RETURN_GATE_OPENED_TEXT || MONSTER_PLACE_ENTERED_TEXTS.contains(&text)
 }
 
 /// 쿵 글 덩이의 바라는 위 끝 (예전 큰 글 바닥선 250 − 글자 크기 52)
@@ -1001,7 +1049,8 @@ fn draw_burst(text: &TextPainter, burst: &Burst, words: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT, ENDER_FRUIT_EATEN_TEXT, MONSTER_WORLD_ALL_DEFEATED_TEXT, MONSTER_WORLD_ARRIVED_TEXT};
+    use crate::config::{ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT, ENDER_FRUIT_EATEN_TEXT, MONSTER_WORLD_ALL_DEFEATED_TEXT, MONSTER_WORLD_ARRIVED_TEXT};
+    use crate::logic::monster_world::MonsterPlace;
     use crate::logic::gathering::Material;
 
     #[test]
@@ -1063,15 +1112,81 @@ mod tests {
     }
 
     #[test]
-    fn the_last_cube_tells_the_count_then_the_prize() {
+    fn the_last_cube_tells_the_prize_at_once_and_the_count_last_bug_054() {
         let at = vec2(21_000.0, 400.0);
         let mut e = Effects::new();
-        for event in [MonsterWorldEvent::CubeUsed { at, caught: 12 }, MonsterWorldEvent::DokkaebiCaught { at }, MonsterWorldEvent::AllDefeated { at }] {
+        for event in [MonsterWorldEvent::CubeUsed { at, caught: 12 }, MonsterWorldEvent::DokkaebiCaught { at }, MonsterWorldEvent::AllDefeated { at }, MonsterWorldEvent::ReturnGateOpened { at }] {
             e.on_monster_world(event, false);
         }
         assert_eq!(e.cube.catching(), 1);
-        let want = ["도깨비 12마리를 잡았어요!", MONSTER_WORLD_ALL_DEFEATED_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT];
+        assert_eq!(e.message(), Some(MONSTER_WORLD_ALL_DEFEATED_TEXT), "광석이 떨어지기 시작할 때");
+        let want = [MONSTER_WORLD_ALL_DEFEATED_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, RETURN_GATE_OPENED_TEXT, "도깨비 12마리를 잡았어요!"];
         assert_eq!(messages_until_quiet(&mut e), want.map(|m| (m, true)), "하나도 안 빠지고 차례로, 모두 위쪽");
+    }
+
+    #[test]
+    fn hitting_the_last_one_tells_the_prize_at_once_whatever_was_waiting_bug_054() {
+        let at = vec2(21_000.0, 400.0);
+        let mut e = Effects::new();
+        e.on_monster_world(MonsterWorldEvent::CubeMined { at }, false);
+        e.on_monster_world(MonsterWorldEvent::PlaceEntered { place: MonsterPlace::Volcano, at }, false);
+        e.update(0.5);
+        e.on_monster_world(MonsterWorldEvent::AllDefeated { at }, false);
+        e.on_monster_world(MonsterWorldEvent::ReturnGateOpened { at }, false);
+        let seen: Vec<&str> = messages_until_quiet(&mut e).into_iter().map(|(m, _)| m).collect();
+        let prize = [MONSTER_WORLD_ALL_DEFEATED_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, RETURN_GATE_OPENED_TEXT];
+        assert_eq!(seen, [&prize[..], &["도깨비 골 큐브를 캤어요!", "도깨비 화산에 왔어요!"]].concat());
+    }
+
+    #[test]
+    fn why_words_go_high_at_once_and_pressing_again_does_not_pile_up_bug_053() {
+        let at = vec2(21_000.0, 400.0);
+        let mut e = Effects::new();
+        e.on_monster_world(MonsterWorldEvent::AllDefeated { at }, false);
+        for _ in 0..5 {
+            e.show_high_now(&["가까이에 도깨비가 없어요"]);
+            assert!(e.message() == Some("가까이에 도깨비가 없어요") && e.world_words_up());
+            e.update(0.2);
+        }
+        let seen: Vec<&str> = messages_until_quiet(&mut e).into_iter().map(|(m, _)| m).collect();
+        assert_eq!(seen, ["가까이에 도깨비가 없어요", MONSTER_WORLD_ALL_DEFEATED_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT], "상 글은 안 사라진다");
+    }
+
+    #[test]
+    fn stepping_on_the_hot_bridge_is_told_right_away() {
+        let at = vec2(26_600.0, 400.0);
+        let mut e = Effects::new();
+        e.on_monster_world(MonsterWorldEvent::PlaceEntered { place: MonsterPlace::Sea, at }, false);
+        e.update(1.5);
+        e.on_monster_world(MonsterWorldEvent::HotBridge { at }, false);
+        assert_eq!(messages_until_quiet(&mut e), [(HOT_SEA_TEXT, true)]);
+    }
+
+    #[test]
+    fn only_the_newest_waiting_place_name_is_told() {
+        let at = vec2(21_900.0, 400.0);
+        let mut e = Effects::new();
+        e.on_monster_world(MonsterWorldEvent::Arrived { at }, false);
+        for place in [MonsterPlace::Mountain, MonsterPlace::Volcano] {
+            e.on_monster_world(MonsterWorldEvent::PlaceEntered { place, at }, false);
+        }
+        assert_eq!(messages_until_quiet(&mut e), [(MONSTER_WORLD_ARRIVED_TEXT, true), ("도깨비 화산에 왔어요!", true)]);
+    }
+
+    #[test]
+    fn the_return_gate_is_seen_at_once_when_coming_back_the_same_night() {
+        let rect = Rect::new(20_600.0, 294.0, crate::config::GATE_WIDTH, crate::config::GATE_HEIGHT);
+        let at = rect.center();
+        let mut e = Effects::new();
+        e.on_gate_opened(vec2(1000.0, 360.0));
+        e.update(1.0);
+        e.on_monster_world(MonsterWorldEvent::Arrived { at }, false);
+        e.on_monster_world(MonsterWorldEvent::ReturnGateOpened { at }, false);
+        assert_eq!(e.return_gate.shown(Some(rect)), Some((rect, 0.0)), "처음에는 서서히 나타난다");
+        e.on_monster_world(MonsterWorldEvent::LeftByGate { at: vec2(1000.0, 400.0) }, false);
+        assert_eq!(e.gate.shown(Some(rect)).map(|g| g.1), Some(1.0), "저승문은 그대로 보인다");
+        e.on_monster_world(MonsterWorldEvent::Arrived { at }, false);
+        assert_eq!(e.return_gate.shown(Some(rect)), Some((rect, 1.0)));
     }
 
     #[test]
@@ -1084,6 +1199,29 @@ mod tests {
         e.on_monster_world(MonsterWorldEvent::OrePicked { what: Material::Gold, at }, false);
         let seen: Vec<&str> = messages_until_quiet(&mut e).into_iter().map(|(m, _)| m).collect();
         assert_eq!(seen, [MONSTER_WORLD_ALL_DEFEATED_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, "도깨비 골 큐브를 캤어요!"]);
+    }
+
+    /// 떠난 곳의 이름, 문, 다리 글은 원래 맵에서 나오지 않는다. 받은 것(갑옷, 광석) 글은 남는다.
+    #[test]
+    fn words_about_the_left_world_do_not_follow_home() {
+        let at = vec2(300.0, 400.0);
+        for home in [MonsterWorldEvent::LeftByGate { at }, MonsterWorldEvent::Returned { at }] {
+            let mut e = Effects::new();
+            // 다리 글이 막 뜬 채로, 상과 문과 곳 글이 기다리는 중에 돌아온다
+            for event in [
+                MonsterWorldEvent::AllDefeated { at },
+                MonsterWorldEvent::ReturnGateOpened { at },
+                MonsterWorldEvent::PlaceEntered { place: MonsterPlace::Volcano, at },
+                MonsterWorldEvent::HotBridge { at },
+                MonsterWorldEvent::LeftOresPutInBag { count: 7 },
+                home,
+            ] {
+                e.on_monster_world(event, false);
+            }
+            let seen: Vec<&str> = messages_until_quiet(&mut e).into_iter().map(|(m, _)| m).collect();
+            let kept = [MONSTER_WORLD_ALL_DEFEATED_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, "남은 광석 7개도 가방에 넣었어요"];
+            assert_eq!(seen, [home.texts(), &kept[..]].concat(), "{home:?}");
+        }
     }
 
     #[test]
@@ -1132,8 +1270,9 @@ mod tests {
         let mut e = Effects::new();
         let event = MonsterWorldEvent::Arrived { at: vec2(20_480.0, 400.0) };
         e.on_monster_world(event, false);
+        e.on_monster_world(MonsterWorldEvent::PlaceEntered { place: MonsterPlace::Mountain, at: vec2(20_480.0, 400.0) }, false);
         let mut hello_seen = false;
-        for _ in 0..400 {
+        for _ in 0..600 {
             assert!(e.message().is_none() || e.hello.alpha().is_none(), "큰 글과 말풍선은 같이 안 뜬다");
             hello_seen |= e.hello.alpha().is_some();
             e.update(1.0 / 60.0);

@@ -11,7 +11,7 @@ use crate::config::{
 };
 use macroquad::math::Rect;
 
-/// 열린 저승문.
+/// 열린 저승문. 몬스터 세계의 돌아가는 문(US-159)도 모양과 크기가 같아서 이것을 쓴다.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gate {
     /// 문이 차지하는 네모 (맵 좌표, 왼쪽 위 기준). 보통 땅 위에 서고, 빈자리가 없으면 연 사람 발밑(상자나 산꼭대기 위)에 선다. 이음매 너머는 `nearest_copy`·`really_overlaps`로 본다.
@@ -66,18 +66,26 @@ impl Gate {
     pub fn beside_player(world: &World, body: Rect, night_of_day: u32) -> Gate {
         let player_x = body.center().x;
         let things = things_to_keep_clear(world);
-        let gate_at = |center_x: f32| {
-            let rect = world.thing_on_ground(center_x, GATE_WIDTH, GATE_HEIGHT);
-            Rect { x: world.keep_on_map(rect.x, GATE_WIDTH), ..rect }
-        };
-        let rect = (0..GATE_SEARCH_TRIES)
-            .map(|step| GATE_DISTANCE + step as f32 * GATE_SEARCH_STEP)
-            .flat_map(|away| [player_x + away, player_x - away])
-            .map(gate_at)
-            .find(|rect| !things.iter().any(|thing| really_overlaps(*rect, *thing)))
-            .unwrap_or_else(|| Rect { y: top_under_feet(world, body) - GATE_HEIGHT, ..gate_at(player_x) });
+        let rect = free_gate_rect(world, player_x, GATE_DISTANCE, &things)
+            .unwrap_or_else(|| Rect { y: top_under_feet(world, body) - GATE_HEIGHT, ..gate_rect_at(world, player_x) });
         Gate { rect, opened_from_x: player_x, night_of_day }
     }
+}
+
+/// 가운데가 `center_x`이고 땅에 선 문의 네모.
+pub(super) fn gate_rect_at(world: &World, center_x: f32) -> Rect {
+    let rect = world.thing_on_ground(center_x, GATE_WIDTH, GATE_HEIGHT);
+    Rect { x: world.keep_on_map(rect.x, GATE_WIDTH), ..rect }
+}
+
+/// `things`와 겹치지 않는 문 자리. `player_x`에서 `first_distance`만큼 떨어진 곳부터 오른쪽·왼쪽을 번갈아 조금씩 멀리,
+/// `GATE_SEARCH_TRIES`번 찾아본다. 저승문과 돌아가는 문(US-159)이 같이 쓴다.
+pub(super) fn free_gate_rect(world: &World, player_x: f32, first_distance: f32, things: &[Rect]) -> Option<Rect> {
+    (0..GATE_SEARCH_TRIES)
+        .map(|step| first_distance + step as f32 * GATE_SEARCH_STEP)
+        .flat_map(|away| [player_x + away, player_x - away])
+        .map(|center_x| gate_rect_at(world, center_x))
+        .find(|rect| !things.iter().any(|thing| really_overlaps(*rect, *thing)))
 }
 
 /// 발밑에서 가장 가까운 윗면의 y. 머리 위의 나뭇가지는 세지 않는다.

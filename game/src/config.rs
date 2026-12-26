@@ -868,17 +868,15 @@ pub const GATE_ENTER_TAG_TEXT: &str = "저승문 들어가기";
 
 // ---- M13 몬스터 세계 (US-153, US-157, D126~D132. 도깨비 60마리는 아이 답, 나머지는 임시) ----
 
-/// 첫 장소 이름 (아이 그림 목록의 첫 이름)
-pub const MONSTER_WORLD_NAME: &str = "도깨비산";
 /// 한 번에 나오는 도깨비 수 (아이 답, D128). 쓰러지면 그 밤에는 다시 안 나온다.
 pub const MONSTER_WORLD_DOKKAEBI_COUNT: usize = 60;
-/// 땅 너비 (픽셀, 화면 6개). 해변 맵처럼 옆으로 이어진다. 60마리가 약 91픽셀씩 떨어져 선다.
-pub const MONSTER_WORLD_WIDTH: f32 = SCREEN_WIDTH * 6.0;
+/// 땅 너비 (픽셀, 다섯 곳 = 9,600). 해변 맵처럼 옆으로 이어진다. 60마리가 약 156픽셀씩 떨어져 선다.
+pub const MONSTER_WORLD_WIDTH: f32 = MONSTER_PLACE_WIDTH * MONSTER_PLACE_NAMES.len() as f32;
 /// 땅의 왼쪽 끝 x. 원래 맵(0 ~ `MAP_WIDTH`)과 아주 멀리 두어서, x만 보고도 어느 세계인지 알고 두 세계의 것이 서로 닿지 않는다.
 pub const MONSTER_WORLD_LEFT: f32 = 20_000.0;
 /// x가 이보다 크면 몬스터 세계다. 두 세계 사이의 빈 곳이다.
 pub const MONSTER_WORLD_BORDER_X: f32 = MONSTER_WORLD_LEFT / 2.0;
-/// 도착하는 자리 (몸 가운데 x)
+/// 도착하는 자리 (몸 가운데 x). 첫 곳인 도깨비산 안이다 (확정, D133).
 pub const MONSTER_WORLD_ARRIVAL_X: f32 = MONSTER_WORLD_LEFT + SCREEN_WIDTH / 2.0;
 /// 도착 자리에서 이만큼 안에는 처음에 도깨비 몸이 없다 (픽셀)
 pub const MONSTER_WORLD_CLEAR_AROUND: f32 = 160.0;
@@ -915,6 +913,48 @@ pub const MONSTER_WORLD_HELLO_GAP: f32 = 300.0;
 /// 밤 600초를 2배로 지나서 밤이 시작될 때 들어가면 실제로 약 5분 논다. 빨리감기를 껐으면 1배 그대로다.
 pub const MONSTER_WORLD_FAST_FORWARD_SCALE: f32 = 2.0;
 
+// ---- M13 몬스터 세계 다섯 곳 (US-154, D133. 도깨비 동굴은 뺐다. 이름은 아이 그림 목록, 순서와 크기와 자리는 임시) ----
+
+/// 곳 이름, 왼쪽부터 오른쪽 차례. 마지막 곳 다음은 다시 첫 곳이다.
+pub const MONSTER_PLACE_NAMES: [&str; 5] = ["도깨비산", "도깨비 화산", "도깨비 상점", "도깨비 바다", "도깨비 강"];
+/// 다른 곳에 들어섰을 때 글 (이름과 같은 차례)
+pub const MONSTER_PLACE_ENTERED_TEXTS: [&str; 5] =
+    ["도깨비산에 왔어요!", "도깨비 화산에 왔어요!", "도깨비 상점에 왔어요!", "도깨비 바다에 왔어요!", "도깨비 강에 왔어요!"];
+/// 한 곳의 너비 (픽셀, 화면 2개)
+pub const MONSTER_PLACE_WIDTH: f32 = SCREEN_WIDTH * 2.0;
+/// 들어선 글이 나온 자리에서 이만큼 움직이기 전에는 다음 들어선 글이 안 나온다 (픽셀). 경계에서 왔다 갔다 해도 되풀이되지 않는다.
+/// 걸어서 약 2.2초라 앞 글이 다 보인 뒤다.
+pub const MONSTER_PLACE_TELL_AGAIN_DISTANCE: f32 = 480.0;
+/// 이름표 크기와, 곳의 왼쪽 끝에서 이름표 가운데까지 (픽셀). 땅 위에 서고 아무것도 막지 않는다.
+pub const MONSTER_SIGN_WIDTH: f32 = 180.0;
+pub const MONSTER_SIGN_HEIGHT: f32 = 120.0;
+pub const MONSTER_SIGN_X: f32 = 200.0;
+/// 바다와 강 다리: 곳의 왼쪽 끝에서 다리 왼쪽 끝까지, 다리 길이 (픽셀). 다리 아래가 물이다.
+/// 600보다 길면 다리 가운데에서 60마리를 다 잡았을 때 돌아가는 문이 화면 밖에 열린다. 다리가 이름표에 더 가까워도 그 사이에 문이 설 자리가 모자란다.
+pub const MONSTER_SEA_BRIDGE_X: f32 = 820.0;
+pub const MONSTER_SEA_BRIDGE_LENGTH: f32 = 600.0;
+pub const MONSTER_RIVER_BRIDGE_X: f32 = 820.0;
+pub const MONSTER_RIVER_BRIDGE_LENGTH: f32 = 480.0;
+/// 다리 두께 (픽셀). 윗면이 걷는 땅과 같은 높이다.
+pub const MONSTER_BRIDGE_THICKNESS: f32 = 24.0;
+/// 바다 다리에 올라섰을 때 글. 체력은 줄지 않는다 (D133).
+pub const HOT_SEA_TEXT: &str = "앗 뜨거워!";
+/// 바다 다리에서 이만큼 벗어났다가 다시 올라서야 또 말한다 (픽셀)
+pub const HOT_SEA_TELL_AGAIN_DISTANCE: f32 = 240.0;
+/// `?qa`로 곳을 골라 옮길 때 서는 자리: 곳의 왼쪽 끝에서 몸 가운데까지 (픽셀). 이름표 바로 옆이고 다리 앞이다.
+pub const MONSTER_PLACE_QA_X: f32 = 340.0;
+
+// ---- M13 돌아가는 문 (US-159, D134. 60마리를 다 잡으면 열리는 것은 확정, 나머지는 임시) ----
+
+/// 주인공 몸 가운데에서 돌아가는 문 가운데까지 (픽셀). 막혔으면 저승문처럼 `GATE_SEARCH_STEP`씩 더 멀리 찾는다.
+/// `MINE_REACH`가 닿지 않을 만큼 멀어서, 쿵이나 캐기를 연달아 누르던 버튼으로 바로 들어가 버리지 않는다.
+pub const RETURN_GATE_DISTANCE: f32 = 180.0;
+pub const RETURN_GATE_OPENED_TEXT: &str = "돌아가는 문이 열렸어요!";
+/// 문 위에 뜨는 글 (화면 전용)
+pub const RETURN_GATE_ENTER_TAG_TEXT: &str = "돌아가는 문 들어가기";
+/// 돌아가는 문으로 나왔을 때 글. 아침이 아니라서 꼬끼오는 없다.
+pub const MONSTER_WORLD_LEFT_BY_GATE_TEXT: &str = "원래 세상으로 돌아왔어요!";
+
 // ---- M13 도깨비 골 큐브 (US-155, D127·D128. 20마리는 아이 답, 나머지는 임시) ----
 
 pub const CUBE_NAME: &str = "도깨비 골 큐브";
@@ -924,8 +964,13 @@ pub const CUBE_SIZE: f32 = 40.0;
 pub const CUBE_COUNT: usize = 3;
 /// 도착 자리에서 큐브 가운데까지 적어도 이만큼 떨어진다 (픽셀)
 pub const CUBE_CLEAR_AROUND_ARRIVAL: f32 = 400.0;
-/// 큐브끼리 적어도 이만큼 떨어진다 (픽셀)
-pub const CUBE_MIN_GAP: f32 = 600.0;
+/// 큐브끼리 적어도 이만큼 떨어진다 (픽셀). 아래 두 값을 더한 것이다: 곳마다 많아야 하나라서 이만큼은 늘 떨어진다.
+pub const CUBE_MIN_GAP: f32 = CUBE_PLACE_LEFT_ROOM + CUBE_PLACE_RIGHT_ROOM;
+/// 한 곳에서 큐브 가운데가 놓일 수 있는 범위: 곳의 왼쪽 끝에서 이만큼 뒤부터 (이름표를 지난 자리), 오른쪽 끝에서 이만큼 앞까지 (픽셀). 큐브와 다음 곳 이름표 사이에도 돌아가는 문이 설 만큼이다.
+pub const CUBE_PLACE_LEFT_ROOM: f32 = 560.0;
+pub const CUBE_PLACE_RIGHT_ROOM: f32 = 100.0;
+/// 바다와 강에서는 다리 오른쪽 끝에서 이만큼 지난 자리부터 놓인다. 다리와 큐브 사이에 돌아가는 문이 설 만큼이다.
+pub const CUBE_CLEAR_AFTER_BRIDGE: f32 = 200.0;
 /// 큐브 자리를 다른 뽑기와 따로 굴리려고 게임 시드에 섞는 값
 pub const CUBE_SEED_MIX: u32 = 0x5EED_0155;
 /// 큐브 하나가 한 번에 넣는 가장 많은 도깨비 수 (아이 답, D128)
@@ -940,7 +985,7 @@ pub const CUBE_CAUGHT_TEXT: &str = "도깨비 {}마리를 잡았어요!";
 /// 광석 비를 이어서 주운 개수 글과, 아침에 저절로 가방에 들어온 광석 글 (US-158). `{}` 자리에 수가 들어간다.
 pub const ORES_PICKED_TEXT: &str = "광석 {}개를 주웠어요!";
 pub const ORES_LEFT_IN_BAG_TEXT: &str = "남은 광석 {}개도 가방에 넣었어요";
-pub const USE_NO_DOKKAEBI_NEAR_TEXT: &str = "도깨비가 없어요";
+pub const USE_NO_DOKKAEBI_NEAR_TEXT: &str = "가까이에 도깨비가 없어요";
 pub const USE_ONLY_IN_MONSTER_WORLD_TEXT: &str = "몬스터 세계에서 써요";
 
 // ---- M13 도깨비 60마리 상 (US-158, D130. 갑옷 이름과 24분은 아이 답, 나머지는 임시) ----

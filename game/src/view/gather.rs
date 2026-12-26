@@ -9,7 +9,7 @@ use super::sky::night;
 use super::text::TextPainter;
 use super::touch::{draw_pickaxe_shape, draw_star, glow_pulse};
 use crate::logic::game::{Game, Usable};
-use crate::config::{CRAFT_IRON_MARK, CRAFT_WOOD_MARK, GATE_ENTER_TAG_TEXT, PICKAXE_SHAPE, SLAM_BUTTON_TEXT};
+use crate::config::{CRAFT_IRON_MARK, CRAFT_WOOD_MARK, GATE_ENTER_TAG_TEXT, RETURN_GATE_ENTER_TAG_TEXT, PICKAXE_SHAPE, SLAM_BUTTON_TEXT};
 use crate::logic::gathering::{Bag, Material};
 use crate::logic::world::nearest_copy;
 use macroquad::prelude::*;
@@ -255,6 +255,7 @@ const KEY_SIZE: f32 = 46.0;
 /// 저승문 표시 글의 크기, 글이 차지하는 폭, 키 그림 위에 더 쓰는 높이
 const GATE_TAG_TEXT: f32 = 30.0;
 const GATE_TAG_WIDTH: f32 = 230.0;
+const RETURN_GATE_TAG_WIDTH: f32 = 300.0;
 const GATE_TAG_LINE: f32 = 40.0;
 /// 쿵 표시를 주인공 몸 네모 위로 더 띄우는 높이 (그림 머리가 몸 네모보다 위로 나온다), 자동차를 타면 더
 const PLAYER_HEAD_ROOM: f32 = 34.0;
@@ -279,6 +280,7 @@ fn usable_rect(game: &Game, usable: Usable, view_x: f32) -> Option<Rect> {
         Usable::Workbench => game.world.workbench()?,
         Usable::HouseDoor => game.world.house_door()?,
         Usable::Gate => game.gate_here()?.door(),
+        Usable::ReturnGate => game.return_gate_here()?.door(),
         Usable::Cube(i) => *game.cubes_here().get(i)?,
     };
     Some(nearest_copy(r, view_x))
@@ -323,10 +325,16 @@ fn usable_tag_anchor(game: &Game, view_x: f32) -> Option<(Rect, &'static str)> {
     }
 }
 
+/// 주인공 머리 위에 "쿵!" 표시가 뜨는 때. 까닭 글이 이 표시를 피해 내려오면 주인공을 가려서 위쪽에 놓는다 (BUG-053).
+pub fn shows_slam_tag(game: &Game) -> bool {
+    matches!(usable_tag_anchor(game, game.player.rect().center().x), Some((_, SLAM_BUTTON_TEXT)))
+}
+
 /// 물건 위에 뜨는 글. 저승문은 바로 옆 동굴의 "들어가기"와 구별되게 이름을 넣는다. 폰 버튼 글은 `button_text` 그대로다 (버튼이 작다).
 fn tag_text(usable: Usable) -> &'static str {
     match usable {
         Usable::Gate => GATE_ENTER_TAG_TEXT,
+        Usable::ReturnGate => RETURN_GATE_ENTER_TAG_TEXT,
         other => other.button_text(),
     }
 }
@@ -335,12 +343,19 @@ fn tag_text(usable: Usable) -> &'static str {
 pub fn usable_tag_screen_rect(game: &Game, view_x: f32, camera_left: f32) -> Option<Rect> {
     let (r, label) = usable_tag_anchor(game, view_x)?;
     let space = tag_space(r, camera_left);
-    if label != GATE_ENTER_TAG_TEXT {
-        return Some(space);
-    }
+    let Some(width) = gate_tag_width(label) else { return Some(space) };
     // PC는 키 그림 위에 글이 한 줄 더 있고, 글도 더 넓다
-    let more = Rect::new(space.center().x - GATE_TAG_WIDTH / 2.0, space.y - GATE_TAG_LINE, GATE_TAG_WIDTH, space.h + GATE_TAG_LINE);
+    let more = Rect::new(space.center().x - width / 2.0, space.y - GATE_TAG_LINE, width, space.h + GATE_TAG_LINE);
     Some(more)
+}
+
+/// 이름까지 넣은 긴 글이면 (저승문, 돌아가는 문) 차지하는 폭. 짧은 글이면 None.
+fn gate_tag_width(label: &str) -> Option<f32> {
+    match label {
+        GATE_ENTER_TAG_TEXT => Some(GATE_TAG_WIDTH),
+        RETURN_GATE_ENTER_TAG_TEXT => Some(RETURN_GATE_TAG_WIDTH),
+        _ => None,
+    }
 }
 
 /// 물건 자리 `r`(맵 좌표) 위의 표시 칸 (화면 좌표). E 키·말풍선 중 큰 쪽과 튀는 높이까지 넣는다.
@@ -362,7 +377,7 @@ pub fn draw_usable_tag(text: &TextPainter, game: &Game, view_x: f32, camera_left
     if label == SLAM_BUTTON_TEXT {
         text.left(SLAM_BUTTON_TEXT, r.center().x + KEY_SIZE / 2.0 + 8.0, bottom - 10.0, 34.0, SPARKLE);
     }
-    if label == GATE_ENTER_TAG_TEXT {
+    if gate_tag_width(label).is_some() {
         text.centered(label, r.center().x, bottom - KEY_SIZE - 10.0, GATE_TAG_TEXT, WHITE);
     }
     // 문·동굴 입구·출구는 ↑로도 들어간다 (부모님 결정 2026-11-15): [↑] / [E]. ↑ 글자는 Jua에 없어서 화살표 그림으로.
@@ -622,6 +637,20 @@ mod tests {
             assert!((0.0..=TAG_BOB).contains(&tag_bounce(t)), "튀기 {t}");
         }
         assert!(GLOW_SECONDS >= 1.0, "너무 빨리 깜빡이지 않는다");
+    }
+
+    #[test]
+    fn slam_tag_shows_only_with_the_power_where_a_slam_works() {
+        let mut g = Game::new(crate::logic::character::CharacterKind::Niro, 7);
+        let stand_at = |g: &mut Game, x: f32| g.player.pos.x = x - g.player.size.x / 2.0;
+        let beach = (crate::config::SLAM_BEACH_LEFT + crate::config::SLAM_BEACH_RIGHT) / 2.0;
+        stand_at(&mut g, beach);
+        assert!(!shows_slam_tag(&g), "힘이 없으면 안 뜬다");
+        g.gathering.bag.has_ender_power = true;
+        assert!(shows_slam_tag(&g), "해변에서 힘이 있으면 뜬다");
+        let door = g.world.house_door().expect("집 문").center().x;
+        stand_at(&mut g, door);
+        assert!(g.usable_in_reach().is_some() && !shows_slam_tag(&g), "집 문 앞에서는 들어가기 표시가 뜬다");
     }
 
     #[test]

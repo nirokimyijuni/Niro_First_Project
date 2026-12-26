@@ -4,14 +4,16 @@
 //! - 해변 배경처럼 하늘·별·달은 화면에 고정이고, 땅은 카메라를 따라 움직인다. 산 두 겹은 땅보다 천천히 움직인다.
 //! - 땅은 `MONSTER_WORLD_WIDTH`마다 이어진다. 산 무늬가 되풀이되는 폭은 그 너비에 느린 비율을 곱한 값이라,
 //!   한 바퀴 돌아 카메라가 처음으로 건너뛰어도 같은 그림이다.
-//! - 색은 config.rs의 `MONSTER_WORLD_*_RGB`다. 무서운 것과 할로윈 장식은 넣지 않는다.
+//! - 색은 곳마다 조금씩 다르고 `monster_places`가 정한다. 다섯 곳만의 모습(화산, 상점, 바다, 강, 이름표)도 거기서 그린다.
+//! - 산의 색은 config.rs의 `MONSTER_WORLD_*_RGB`다. 무서운 것과 할로윈 장식은 넣지 않는다.
 
+use super::monster_places::{self, band, ground_colors_at, view_colors};
 use super::places::{draw_strip, hump, GROUND_LIP};
 use super::screen::{Letterbox, VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::sky::{self, hash, lerp, mix, ramp, Canvas, GpuCanvas, SkyArt, SkyLook, Tex};
+use super::text::TextPainter;
 use crate::config::{
-    MONSTER_WORLD_FAR_MOUNTAIN_RGB, MONSTER_WORLD_GROUND_RGB, MONSTER_WORLD_HELLO_GAP, MONSTER_WORLD_HELLO_SECONDS, MONSTER_WORLD_MIST_RGB,
-    MONSTER_WORLD_NEAR_MOUNTAIN_RGB, MONSTER_WORLD_SKY_BOTTOM_RGB, MONSTER_WORLD_SKY_TOP_RGB, MONSTER_WORLD_WIDTH, WHITE_FADE_SECONDS, WHITE_RISE_SECONDS,
+    MONSTER_WORLD_HELLO_GAP, MONSTER_WORLD_HELLO_SECONDS, MONSTER_WORLD_SKY_TOP_RGB, MONSTER_WORLD_WIDTH, WHITE_FADE_SECONDS, WHITE_RISE_SECONDS,
 };
 use macroquad::prelude::*;
 
@@ -25,15 +27,20 @@ struct Mountains {
     waves: f32,
 }
 
-/// 뒤쪽 "도깨비산": 크고 뾰족한 산
-const FAR: Mountains =
-    Mountains { follow: 0.25, peaks: &[(160.0, 236.0, 250.0), (480.0, 306.0, 300.0), (840.0, 214.0, 240.0), (1128.0, 270.0, 280.0)], floor: 92.0, waves: 5.0 };
-/// 앞쪽 산: 낮은 산과 언덕
+/// 뒤쪽 산. 화면 가운데가 도깨비산이면 800쯤, 화산 1280, 상점 1760, 바다 2240, 강 320이 가운데에 온다 (곳마다 480).
+/// 크고 뾰족한 산은 도깨비산에만 있고, 화산과 상점 뒤는 낮고, 바다 뒤는 수평선이 보이게 비운다.
+const FAR: Mountains = Mountains {
+    follow: 0.25,
+    peaks: &[(176.0, 148.0, 230.0), (424.0, 196.0, 230.0), (648.0, 270.0, 280.0), (928.0, 306.0, 300.0), (1184.0, 190.0, 240.0), (1488.0, 140.0, 230.0), (1760.0, 128.0, 240.0)],
+    floor: 92.0,
+    waves: 8.0,
+};
+/// 앞쪽 낮은 산과 언덕. 도깨비산이 1120쯤, 강이 160, 상점이 3040에 온다 (곳마다 960). 화산(2080)은 `monster_places`가 같은 빠르기로 따로 그린다.
 const NEAR: Mountains = Mountains {
     follow: 0.5,
-    peaks: &[(120.0, 128.0, 230.0), (520.0, 160.0, 260.0), (960.0, 116.0, 240.0), (1400.0, 150.0, 250.0), (1840.0, 122.0, 220.0), (2200.0, 164.0, 270.0), (2600.0, 132.0, 240.0)],
+    peaks: &[(480.0, 150.0, 250.0), (880.0, 122.0, 220.0), (1240.0, 164.0, 270.0), (1520.0, 128.0, 230.0), (2680.0, 84.0, 230.0), (3040.0, 96.0, 260.0), (3400.0, 80.0, 230.0), (4640.0, 88.0, 230.0)],
     floor: 48.0,
-    waves: 13.0,
+    waves: 22.0,
 };
 const PEAK_SLOPE: f32 = 1.15;
 
@@ -73,32 +80,32 @@ impl Mountains {
     }
 
     /// 산 모양을 칠한다. 아래로 갈수록 안개 색이라 앞에 선 도깨비의 어두운 다리가 잘 보인다.
-    fn draw(&self, camera_x: f32, ground_y: f32, color: Color) {
+    fn draw(&self, camera_x: f32, ground_y: f32, color: Color, mist: Color) {
         let camera = camera_x * self.follow;
         Letterbox::current().look_at(camera);
-        let mist = rgb(MONSTER_WORLD_MIST_RGB);
         let color_at = |height: f32| mix(mist, color, (height / 150.0).min(1.0));
         draw_strip(camera, |x| ground_y - self.height(x), |_| ground_y, |x| color_at(self.height(x)), |_| mist);
     }
 }
 
-/// 하늘 색 줄 (가상 y, 색): 위에서 땅 선까지.
-pub fn sky_stops(ground_y: f32) -> Vec<(f32, Color)> {
-    let (top, bottom) = (rgb(MONSTER_WORLD_SKY_TOP_RGB), rgb(MONSTER_WORLD_SKY_BOTTOM_RGB));
+/// 하늘 색 줄 (가상 y, 색): 위에서 땅 선까지. 위는 늘 같고 아래쪽만 화면 가운데 `view_x`가 있는 곳을 따라 바뀐다.
+pub fn sky_stops(ground_y: f32, view_x: f32) -> Vec<(f32, Color)> {
+    let (top, bottom) = (rgb(MONSTER_WORLD_SKY_TOP_RGB), view_colors(view_x).sky);
     const ROWS: usize = 12;
     (0..=ROWS).map(|i| i as f32 / ROWS as f32).map(|t| (t * ground_y, mix(top, bottom, ramp(t, 0.0, 0.9)))).collect()
 }
 
-/// 땅 색 [땅 선 위, 가운데, 깊은 곳]
-pub fn ground_colors() -> [Color; 3] {
-    let ground = rgb(MONSTER_WORLD_GROUND_RGB);
-    [mix(ground, rgb(MONSTER_WORLD_MIST_RGB), LIP_LIGHT), ground, mix(ground, BLACK, 0.18)]
+/// 땅 위 `x`의 땅 색 [땅 선 위, 가운데, 깊은 곳]
+pub fn ground_colors(x: f32) -> [Color; 3] {
+    let colors = ground_colors_at(x);
+    [mix(colors.ground, colors.mist, LIP_LIGHT), colors.ground, mix(colors.ground, BLACK, 0.18)]
 }
 
-/// 하늘 → 산 두 겹 → 땅. 끝나면 카메라가 `camera_x`에 걸려 있다. 달은 원래 맵과 같은 자리라 밤이 얼마나 지났는지 보인다.
-pub fn draw_background(art: &SkyArt, look: &SkyLook, ground_y: f32, camera_x: f32) {
+/// 하늘 → 산 두 겹 → 다섯 곳의 모습 → 땅 → 땅에 선 것. 끝나면 카메라가 `camera_x`에 걸려 있다. 달은 원래 맵과 같은 자리라 밤이 얼마나 지났는지 보인다.
+pub fn draw_background(art: &SkyArt, text: &TextPainter, look: &SkyLook, ground_y: f32, camera_x: f32) {
     let mut canvas = GpuCanvas { art };
-    canvas.vgradient(0.0, VIRTUAL_WIDTH, &sky_stops(ground_y));
+    let view_x = camera_x + VIRTUAL_WIDTH / 2.0;
+    canvas.vgradient(0.0, VIRTUAL_WIDTH, &sky_stops(ground_y, view_x));
     for i in 0..STARS {
         let at = vec2(hash(i * 3 + 900) * VIRTUAL_WIDTH, hash(i * 3 + 901) * STARS_BOTTOM);
         let twinkle = 0.7 + 0.3 * (look.time * 1.3 + i as f32 * 2.1).sin();
@@ -113,23 +120,28 @@ pub fn draw_background(art: &SkyArt, look: &SkyLook, ground_y: f32, camera_x: f3
         let x = (x + look.time * CLOUD_SPEED).rem_euclid(VIRTUAL_WIDTH + w) - w;
         sky::draw_cloud(&mut canvas, kind, Rect::new(x, y - h / 2.0, w, h), CLOUD);
     }
-    FAR.draw(camera_x, ground_y, rgb(MONSTER_WORLD_FAR_MOUNTAIN_RGB));
-    NEAR.draw(camera_x, ground_y, rgb(MONSTER_WORLD_NEAR_MOUNTAIN_RGB));
+    let colors = view_colors(view_x);
+    FAR.draw(camera_x, ground_y, colors.far, colors.mist);
+    NEAR.draw(camera_x, ground_y, colors.near, colors.mist);
     Letterbox::current().look_at(camera_x);
-    draw_ground(&mut canvas, ground_y, camera_x);
+    monster_places::draw_behind_ground(&mut canvas, view_x, ground_y, look.time);
+    draw_ground(ground_y, camera_x);
+    monster_places::draw_on_ground(&mut canvas, text, view_x, ground_y, look.time);
 }
 
-fn draw_ground(canvas: &mut GpuCanvas, ground_y: f32, camera_x: f32) {
-    let [lip, ground, deep] = ground_colors();
+fn draw_ground(ground_y: f32, camera_x: f32) {
     // 화면을 흔들 때(쿵) 옆이 비지 않게 양옆으로 조금 더 칠한다
-    let (left, width) = (camera_x - 40.0, VIRTUAL_WIDTH + 80.0);
-    canvas.vgradient(left, width, &[(ground_y, lip), (ground_y + GROUND_LIP, ground), (VIRTUAL_HEIGHT + 40.0, deep)]);
-    let pebble = mix(ground, rgb(MONSTER_WORLD_MIST_RGB), PEBBLE_LIGHT);
+    let (left, right, lip_y) = (camera_x - 40.0, camera_x + VIRTUAL_WIDTH + 40.0, ground_y + GROUND_LIP);
+    let shades = |from: usize| move |x: f32| (ground_colors(x)[from], ground_colors(x)[from + 1]);
+    band(left, right, 60, |_| ground_y, |_| lip_y, shades(0));
+    band(left, right, 60, |_| lip_y, |_| VIRTUAL_HEIGHT + 40.0, shades(1));
     let first = (camera_x / PEBBLE_EVERY).floor() as i32;
     for cell in first..=first + (VIRTUAL_WIDTH / PEBBLE_EVERY) as i32 + 1 {
         let n = pebble_number(cell) * 3;
         let at = vec2((cell as f32 + hash(n)) * PEBBLE_EVERY, lerp(ground_y + GROUND_LIP + 8.0, VIRTUAL_HEIGHT - 8.0, hash(n + 1)));
         let size = 2.5 + hash(n + 2) * 4.0;
+        let colors = ground_colors_at(at.x);
+        let pebble = mix(colors.ground, colors.mist, PEBBLE_LIGHT);
         draw_ellipse(at.x, at.y, size * 1.6, size * 0.8, 0.0, pebble);
     }
 }
@@ -240,6 +252,11 @@ impl Hello {
         self.age = Some(-seconds);
     }
 
+    /// 아직 기다리는 중이면 `seconds`초 더 기다린다 (도착 글 뒤에 글이 하나 더 있을 때).
+    pub fn wait_longer(&mut self, seconds: f32) {
+        self.age = self.age.map(|age| if age < 0.0 { age - seconds } else { age });
+    }
+
     pub fn stop(&mut self) {
         self.age = None;
     }
@@ -269,7 +286,7 @@ pub fn hello_speakers(from_player: impl Iterator<Item = f32> + Clone) -> Vec<f32
 mod tests {
     use super::*;
     use crate::config::{MONSTER_WORLD_ARRIVAL_X, MONSTER_WORLD_LEFT};
-    use crate::logic::monster_world::dokkaebi_spots;
+    use crate::logic::monster_world::{dokkaebi_spots, MonsterPlace};
 
     const TICK: f32 = 1.0 / 60.0;
 
@@ -293,8 +310,24 @@ mod tests {
 
     #[test]
     fn mountains_stay_below_the_info_panel() {
-        let highest = (0..1440).map(|x| FAR.height(x as f32)).fold(0.0, f32::max);
+        let highest = (0..FAR.period() as i32).map(|x| FAR.height(x as f32)).fold(0.0, f32::max);
         assert!(crate::config::GROUND_Y - highest > 110.0, "{highest}");
+    }
+
+    /// 화면 가운데가 그 곳 가운데에 있을 때, 가운데 절반에 보이는 뒤쪽 산의 가장 높은 곳
+    fn mountains_behind(place: MonsterPlace) -> f32 {
+        let middle = (place.area().center().x - VIRTUAL_WIDTH / 2.0) * FAR.follow + VIRTUAL_WIDTH / 2.0;
+        (-240..=240).map(|dx| FAR.height(middle + dx as f32)).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn the_big_mountains_are_in_the_mountain_place() {
+        let mountain = mountains_behind(MonsterPlace::Mountain);
+        assert!(mountain > 280.0, "{mountain}");
+        for place in MonsterPlace::ALL.into_iter().filter(|p| *p != MonsterPlace::Mountain) {
+            assert!(mountains_behind(place) < mountain - 80.0, "{place:?}");
+        }
+        assert!(mountains_behind(MonsterPlace::Sea) < 160.0, "바다 뒤는 낮다");
     }
 
     #[test]

@@ -288,7 +288,13 @@ pub fn sfx_for_monster_world_event(event: &MonsterWorldEvent) -> Option<Sfx> {
         MonsterWorldEvent::CubeUsed { .. } | MonsterWorldEvent::LeftOresPutInBag { .. } => Some(Sfx::ItemPickup),
         MonsterWorldEvent::AllDefeated { .. } => Some(Sfx::RareItemWow),
         MonsterWorldEvent::OrePicked { what, .. } => Some(if what.is_precious() { Sfx::GemSparkle } else { Sfx::ItemPickup }),
-        MonsterWorldEvent::DokkaebiCaught { .. } | MonsterWorldEvent::Arrived { .. } | MonsterWorldEvent::Returned { .. } => None,
+        MonsterWorldEvent::DokkaebiCaught { .. }
+        | MonsterWorldEvent::Arrived { .. }
+        | MonsterWorldEvent::PlaceEntered { .. }
+        | MonsterWorldEvent::HotBridge { .. }
+        | MonsterWorldEvent::ReturnGateOpened { .. }
+        | MonsterWorldEvent::Returned { .. }
+        | MonsterWorldEvent::LeftByGate { .. } => None,
     }
 }
 

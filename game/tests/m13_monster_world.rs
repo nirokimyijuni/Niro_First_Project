@@ -13,7 +13,7 @@ use logic::dokkaebi::DokkaebiState;
 use logic::game::{Game, GameEvent, GatherEvent, ItemEvent, Usable};
 use logic::mission::{MissionEvent, MissionKind};
 use logic::monster::{monster_hp_on_day, SeededRandom, Zombie};
-use logic::monster_world::{dokkaebi_spots, free_spot_to_return, MonsterWorldEvent};
+use logic::monster_world::{dokkaebi_spots, free_spot_to_return, MonsterPlace, MonsterWorldEvent};
 use logic::player::{Facing, PlayerInput};
 use logic::shop::Potion;
 use logic::sound::{choose_track, MusicSituation, Track};
@@ -164,7 +164,8 @@ fn pressing_at_the_open_gate_goes_in_but_touching_does_not() {
     press_use(&mut g);
     assert!(g.is_in_monster_world());
     let arrived = g.take_monster_world_events();
-    assert_eq!(arrived, vec![MonsterWorldEvent::Arrived { at: g.player.rect().center() }]);
+    let at = g.player.rect().center();
+    assert_eq!(arrived, vec![MonsterWorldEvent::Arrived { at }, MonsterWorldEvent::PlaceEntered { place: MonsterPlace::Mountain, at }]);
     assert_eq!(arrived[0].texts(), ["몬스터 세계에 왔어요!"]);
     assert_eq!(player_x(&g), MONSTER_WORLD_ARRIVAL_X);
     assert_eq!(g.place_name(), "도깨비산");
@@ -277,7 +278,8 @@ fn the_ground_goes_around_and_has_nothing_from_the_map() {
         g.update(&PlayerInput { right: true, ..still() }, FRAME);
         walked += shortest_dx(before, player_x(&g));
         assert!(g.player.pos.x >= MONSTER_WORLD_LEFT && g.player.pos.x < end);
-        assert!(matches!(g.usable_in_reach(), None | Some(Usable::Cube(_))), "큐브(US-155) 말고는 쓸 것이 없다");
+        let usable = g.usable_in_reach();
+        assert!(matches!(usable, None | Some(Usable::Cube(_) | Usable::ReturnGate)), "큐브(US-155)와 돌아가는 문(US-159) 말고는 쓸 것이 없다: {usable:?}");
     }
     assert!((walked - MONSTER_WORLD_WIDTH).abs() < 20.0, "{walked}");
 }
@@ -341,7 +343,8 @@ fn all_defeated_is_told_once_and_nobody_comes_back_that_night() {
     assert!(g.combat.dokkaebis.list.is_empty());
     assert_eq!(g.wallet.coins(), coins + DOKKAEBI_COIN_DROP);
     let told = g.take_monster_world_events();
-    assert_eq!(told, vec![MonsterWorldEvent::AllDefeated { at: g.player.rect().center() }]);
+    let gate = g.return_gate_here().expect("돌아가는 문 (US-159)").rect.center();
+    assert_eq!(told, vec![MonsterWorldEvent::AllDefeated { at: g.player.rect().center() }, MonsterWorldEvent::ReturnGateOpened { at: gate }]);
     assert_eq!(told[0].texts(), ["도깨비를 모두 잡았어요! 광석이 쏟아져요!", "다이아레어라이트 갑옷을 얻었어요!"]);
     for _ in 0..60 * 30 {
         g.update(&attack(), FRAME);
@@ -374,7 +377,7 @@ fn a_whole_night_of_fighting_can_defeat_all_sixty() {
         let Some(dx) = nearest else { break };
         g.player.facing = if dx < 0.0 { Facing::Left } else { Facing::Right };
         g.update(&PlayerInput { attack_pressed: frame % 15 == 0, ..still() }, FRAME);
-        told += g.take_monster_world_events().len();
+        told += g.take_monster_world_events().iter().filter(|e| matches!(e, MonsterWorldEvent::AllDefeated { .. })).count();
     }
     assert!(g.combat.dokkaebis.list.is_empty());
     assert_eq!(told, 1);
@@ -449,7 +452,7 @@ fn last_ones_swept_away_are_told_too() {
     g.gathering.bag.syringe_guns = 1;
     assert!(g.fire_syringe_gun());
     g.update(&still(), FRAME);
-    assert_eq!(g.take_monster_world_events().len(), 1);
+    assert!(matches!(g.take_monster_world_events()[..], [MonsterWorldEvent::AllDefeated { .. }, MonsterWorldEvent::ReturnGateOpened { .. }]));
 }
 
 // ---- 원래 맵은 멈춘다 ----

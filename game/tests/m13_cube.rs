@@ -184,7 +184,8 @@ fn a_cube_takes_as_long_as_a_tree_even_without_a_pickaxe() {
         assert_eq!(cube, tree, "곡괭이 {has_pickaxe}");
         assert_eq!(g.gathering.bag.cubes, 1);
         assert_eq!(g.cubes_here().len(), 2, "캔 큐브는 땅에서 없어진다");
-        let events = g.take_monster_world_events();
+        let mut events = g.take_monster_world_events();
+        events.retain(|e| !matches!(e, MonsterWorldEvent::PlaceEntered { .. })); // 큐브가 다른 곳에 있다 (US-154)
         assert_eq!(events, vec![MonsterWorldEvent::CubeMined { at: spot }]);
         assert_eq!(events[0].texts(), ["도깨비 골 큐브를 캤어요!"]);
         wait_safely(&mut g, 60.0);
@@ -353,31 +354,37 @@ fn at_most_twenty_go_in_and_the_nearest_ones_first() {
     assert!(left.iter().all(|away| *away > 200.0), "먼 다섯이 남는다: {left:?}");
 }
 
-/// 도깨비는 60픽셀씩 떨어져 서서 한쪽으로는 12마리까지만 들어간다. 그래서 큐브마다 30초 모은 뒤,
-/// 20마리가 안 들어오면 많은 쪽으로 (길어야 1초) 걸어가서 쓴다. 왔다 갔다 하며 쓰면 셋째는 13~18마리다.
+/// 시드마다 다른 곳에 서서 큐브마다 `wait`초 모은 뒤, 20마리가 안 들어오면 많은 쪽으로 (길어야 1초) 걸어가서 쓴다. 큐브마다 잡은 수와 끝난 게임.
+fn catch_with_three_cubes(seed: u32, wait: f32) -> (Vec<u32>, Game) {
+    let mut g = arrived(seed);
+    g.gathering.bag.cubes = 3;
+    let start = SeededRandom::new(seed + 70).next_unit() * MONSTER_WORLD_WIDTH;
+    stand_at(&mut g, MONSTER_WORLD_LEFT + start);
+    let mut caught = Vec::new();
+    for _ in 0..3 {
+        wait_safely(&mut g, wait);
+        for _ in 0..60 {
+            let from_player: Vec<f32> = g.combat.dokkaebis.list.iter().map(|d| shortest_dx(player_x(&g), d.rect().center().x)).collect();
+            if from_player.iter().filter(|dx| dx.abs() <= CUBE_CATCH_RANGE).count() >= CUBE_CATCH_MOST {
+                break;
+            }
+            let right = from_player.iter().filter(|dx| **dx > 0.0).count() * 2 > from_player.len();
+            g.combat.health.stay_safe_for(1.0);
+            g.update(&PlayerInput { right, left: !right, ..still() }, FRAME);
+        }
+        g.use_cube();
+        caught.extend(used(&g.take_monster_world_events()).0);
+    }
+    (caught, g)
+}
+
+/// 도깨비는 60픽셀씩 떨어져 서서 한쪽으로는 12마리까지만 들어간다. 그래서 큐브마다 `WAIT`초 모은 뒤 쓴다.
+/// 땅이 5,760에서 9,600으로 넓어져서 (US-154) 전의 30초로는 모자란다.
 #[test]
 fn three_cubes_catch_all_sixty_when_used_in_the_middle_of_the_crowd() {
+    const WAIT: f32 = 40.0;
     for seed in 0..12 {
-        let mut g = arrived(seed);
-        g.gathering.bag.cubes = 3;
-        // 시드마다 다른 곳에 선다
-        let start = SeededRandom::new(seed + 70).next_unit() * MONSTER_WORLD_WIDTH;
-        stand_at(&mut g, MONSTER_WORLD_LEFT + start);
-        let mut caught = Vec::new();
-        for _ in 0..3 {
-            wait_safely(&mut g, 30.0);
-            for _ in 0..60 {
-                let from_player: Vec<f32> = g.combat.dokkaebis.list.iter().map(|d| shortest_dx(player_x(&g), d.rect().center().x)).collect();
-                if from_player.iter().filter(|dx| dx.abs() <= CUBE_CATCH_RANGE).count() >= CUBE_CATCH_MOST {
-                    break;
-                }
-                let right = from_player.iter().filter(|dx| **dx > 0.0).count() * 2 > from_player.len();
-                g.combat.health.stay_safe_for(1.0);
-                g.update(&PlayerInput { right, left: !right, ..still() }, FRAME);
-            }
-            g.use_cube();
-            caught.extend(used(&g.take_monster_world_events()).0);
-        }
+        let (caught, g) = catch_with_three_cubes(seed, WAIT);
         assert_eq!(caught, vec![20, 20, 20], "시드 {seed}");
         assert_eq!((g.gathering.bag.caught_dokkaebis, g.rain_ores_here().len()), (60, 21), "60마리 상까지 나온다");
     }
@@ -401,7 +408,7 @@ fn a_cube_is_kept_when_it_cannot_be_used() {
     g.gathering.bag.cubes = 1;
     put_dokkaebis(&mut g, &[740.0]);
     assert_eq!(g.why_cant_use_cube(), Some(CantUse::NoDokkaebiNear));
-    assert_eq!(CantUse::NoDokkaebiNear.text(), "도깨비가 없어요");
+    assert_eq!(CantUse::NoDokkaebiNear.text(), "가까이에 도깨비가 없어요");
     assert!(!g.use_cube());
     // 하나도 없다
     let mut empty = arrived(1);
@@ -504,7 +511,8 @@ fn every_ore_falls_three_times_and_walking_picks_them_all() {
     assert!(g.rain_ores_here().is_empty());
     assert_eq!(ore_counts(&g), vec![3; 7]);
     assert_eq!(g.gathering.bag.count(Material::Wood), 0);
-    let picked = g.take_monster_world_events();
+    let mut picked = g.take_monster_world_events();
+    picked.retain(|e| !matches!(e, MonsterWorldEvent::PlaceEntered { .. })); // 왼쪽 끝은 옆 곳이다 (US-154)
     assert_eq!(picked.len(), 21);
     assert!(picked.iter().all(|e| matches!(e, MonsterWorldEvent::OrePicked { .. })));
     // 아침에 또 들어오지 않는다
@@ -819,5 +827,16 @@ fn measure_how_many_a_cube_catches() {
             caught.push(g.gathering.bag.caught_dokkaebis - before);
         }
         println!("{wait}초씩 기다렸다가: {caught:?}");
+    }
+}
+
+/// 시드마다 다른 곳에 서서 큐브마다 `wait`초씩 모은 뒤 쓰면 몇 마리씩 들어가는지 (US-154의 넓은 땅).
+#[test]
+#[ignore = "잴 때만 돌린다"]
+fn measure_three_cubes_after_waiting_on_one_spot() {
+    for wait in [10.0, 20.0, 30.0, 40.0, 50.0, 60.0] {
+        for seed in 0..4 {
+            println!("{wait}초씩, 시드 {seed}: {:?}", catch_with_three_cubes(seed, wait).0);
+        }
     }
 }

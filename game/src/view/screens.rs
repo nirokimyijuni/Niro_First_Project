@@ -10,12 +10,12 @@ use super::coin::draw_coins;
 use super::cube;
 use super::effects::{draw_bubble, Effects, DOKKAEBI_CALL_Y};
 use super::gameover::{draw_end_panel, draw_fallen_player, EndScreen};
-use super::gate::draw_gate;
+use super::gate::{self, draw_gate};
 use super::gather::{self, GatherView};
 use super::bag::{self, BagView};
 use super::hud;
 use super::mission;
-use super::monster_world;
+use super::{monster_places, monster_world};
 use super::places;
 use super::screen::{set_shake, shake, Letterbox, VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::sky::{self, mix, night, Canvas, GpuCanvas, SkyArt, SkyLook};
@@ -37,6 +37,7 @@ use crate::logic::monster::ZombieState;
 use crate::logic::player::{Facing, Motion};
 use crate::logic::skeleton::SkeletonState;
 use crate::logic::weapon::Weapon;
+use crate::logic::game::Usable;
 use crate::logic::world::{nearest_copy, shortest_dx};
 use macroquad::prelude::*;
 
@@ -214,8 +215,8 @@ fn draw_wood_box(r: Rect, d: f32) {
 
 /// 화면 양옆(또는 위아래)의 남는 띠를 장면에 맞춰 이어 칠한다: 하늘·바다·땅 색을 가장자리에서 늘린다.
 /// 창 전체를 기본 카메라(창 좌표)로 칠하고 나서 게임 그림이 가운데를 덮는다. 규칙·터치 좌표와 상관없다.
-/// `sky`는 땅 선까지의 색 줄, `left`·`right`는 화면 왼쪽·오른쪽 가장자리의 땅 색 [땅 선 위, 가운데, 깊은 곳].
-fn draw_side_fill(sky: &[(f32, Color)], left: [Color; 3], right: [Color; 3], ground_y: f32) {
+/// `sky`는 땅 선까지의 (가상 y, 왼쪽 색, 오른쪽 색) 줄, `left`·`right`는 화면 왼쪽·오른쪽 가장자리의 땅 색 [땅 선 위, 가운데, 깊은 곳].
+fn draw_side_fill(sky: &[(f32, Color, Color)], left: [Color; 3], right: [Color; 3], ground_y: f32) {
     // 캔버스가 못 덮는 곳(아이폰 홈 화면 앱 아래)과 상태줄: 위는 하늘 맨 위, 아래는 땅 맨 아래 색
     // 땅 맨 아래 색은 왼쪽 → 오른쪽으로 변해서, 한 가지 색만 쓸 수 있는 웹 배경에는 가운데 값을 넣는다
     let bottom = mix(left[2], right[2], 0.5);
@@ -230,7 +231,7 @@ fn draw_side_fill(sky: &[(f32, Color)], left: [Color; 3], right: [Color; 3], gro
     let to_window = |y: f32| lb.offset.y + y * lb.scale;
     // 땅 색은 왼쪽 가장자리 → 오른쪽 가장자리로 가로로 서서히 섞는다 (세로로 긴 창에서 가운데 줄이 안 보이게)
     let mut stops: Vec<(f32, Color, Color)> = vec![(-1.0, sky[0].1, sky[0].1)];
-    stops.extend(sky.iter().map(|&(y, c)| (to_window(y), c, c)));
+    stops.extend(sky.iter().map(|&(y, l, r)| (to_window(y), l, r)));
     stops.extend([
         (to_window(ground_y), left[0], right[0]),
         (to_window(lip), left[1], right[1]),
@@ -261,6 +262,7 @@ fn draw_side_fill(sky: &[(f32, Color)], left: [Color; 3], right: [Color; 3], gro
 /// 끝나면 카메라가 `camera_x`에 걸려 있다.
 fn draw_background(assets: &Assets, look: &SkyLook, ground_y: f32, camera_x: f32) {
     let sky = sky::edge_column(look, ground_y, places::sea_visible(camera_x));
+    let sky: Vec<(f32, Color, Color)> = sky.iter().map(|&(y, c)| (y, c, c)).collect();
     draw_side_fill(&sky, places::edge_ground(look, camera_x), places::edge_ground(look, camera_x + VIRTUAL_WIDTH), ground_y);
     let mut canvas = GpuCanvas { art: &assets.sky };
     sky::draw_sky(&mut canvas, look);
@@ -552,9 +554,15 @@ pub fn draw_play(
     let on_map = !game.in_cave && !in_monster_world;
     let look = SkyLook::play(d, game.clock.time_of_day_minutes(), time());
     if in_monster_world {
-        let (ground_y, ground) = (game.here().ground_y, monster_world::ground_colors());
-        draw_side_fill(&monster_world::sky_stops(ground_y), ground, ground, ground_y);
-        monster_world::draw_background(&assets.sky, &look, ground_y, camera_x);
+        let (ground_y, right_x) = (game.here().ground_y, camera_x + VIRTUAL_WIDTH);
+        let sky = monster_places::edge_sky(&monster_world::sky_stops(ground_y, view_x), ground_y, camera_x, right_x);
+        let ground = |x: f32| monster_places::edge_ground(x, monster_world::ground_colors);
+        draw_side_fill(&sky, ground(camera_x), ground(right_x), ground_y);
+        monster_world::draw_background(&assets.sky, text, &look, ground_y, camera_x);
+        // 돌아가는 문 (US-159): 광석이 문 앞에 떨어진다. 도깨비가 다 없어진 뒤에만 열려서 가리는 도깨비는 없다
+        if let Some((gate, alpha)) = effects.return_gate.shown(game.return_gate_here().map(|g| g.rect)) {
+            draw_gate(&assets.m6.gate, nearest_copy(gate, view_x), alpha);
+        }
         cube::draw_rain(game.rain_ores_here(), ground_y, view_x, time());
     } else if on_map {
         draw_background(assets, &look, game.world.ground_y, camera_x);
@@ -701,6 +709,15 @@ pub fn draw_play(
     if ended.is_none() {
         gather::draw_mining_progress(r, game.mining_progress());
     }
+    // 돌아가는 문 이름표 (US-159): 큰 글이나 "돌아가는 문 들어가기" 표시와 겹치는 동안은 쉰다
+    if let Some((gate, alpha)) = effects.return_gate.shown(game.return_gate_here().map(|g| g.rect)) {
+        let name = gate::return_gate_name_rect(text, nearest_copy(gate, view_x));
+        let on_screen = Rect { x: name.x - camera_x, ..name };
+        let tag_up = tag_space.is_some() && game.usable_in_reach() == Some(Usable::ReturnGate);
+        if !tag_up && !keep_words_off.iter().any(|r| r.overlaps(&on_screen)) {
+            gate::draw_return_gate_name(text, name, alpha);
+        }
+    }
     if show_tag {
         gather::draw_usable_tag(text, game, view_x, camera_x, touch_mode, time());
     }
@@ -723,6 +740,10 @@ pub fn draw_play(
     Letterbox::current().look_at(0.0);
     let time_scale = game.time_scale(fast_forward);
     effects.draw_on_screen(text, info_bottom, tag_space);
+    // 돌아가는 문이 화면 밖이면 어느 쪽인지 알려 준다. 큰 글과 같은 높이라 글이 끝난 뒤에 보인다
+    if let Some(gate) = game.return_gate_here().filter(|_| ended.is_none() && !effects.world_words_up()) {
+        gate::draw_return_gate_pointer(text, shortest_dx(view_x, gate.rect.center().x));
+    }
     gathered.draw_popup(text);
     if show_info {
         // 롤플레잉 게임처럼 (US-091): 왼쪽 위 얼굴·체력·레벨·경험치, 그 아래 효과·물건 칸, 오른쪽 위 날짜·코인·시계와 가방, 아래 가운데 든 무기

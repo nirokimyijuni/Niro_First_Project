@@ -3,6 +3,9 @@
 //! 문 그림은 열려 있는 동안 바뀌지 않는다 (아이 결정). 생길 때 서서히 나타나고, 닫힐 때 서서히 사라진다.
 
 use super::assets::FileResult;
+use super::hud::draw_pill;
+use super::screen::VIRTUAL_WIDTH;
+use super::text::TextPainter;
 use crate::config::{GATE_HEIGHT, GATE_WIDTH};
 use macroquad::prelude::*;
 
@@ -55,6 +58,11 @@ pub struct GateView {
 }
 
 impl GateView {
+    /// 여는 소식 없이도 열려 있으면 바로 다 보이는 문: 돌아가는 문은 같은 밤에 다시 들어오면 벌써 열려 있다 (US-159).
+    pub fn ready() -> GateView {
+        GateView { open_age: Some(APPEAR_SECONDS), closing: None }
+    }
+
     pub fn on_opened(&mut self) {
         *self = GateView { open_age: Some(0.0), closing: None };
     }
@@ -98,9 +106,72 @@ pub fn draw_gate(art: &GateArt, gate: Rect, alpha: f32) {
     }
 }
 
+// ---- 돌아가는 문 (US-159): 저승문 그림에 이름표를 단다 ----
+
+const RETURN_GATE_NAME: &str = "돌아가는 문";
+const NAME_TEXT: f32 = 28.0;
+const NAME_HEIGHT: f32 = 38.0;
+/// 이름표 위 끝이 문 네모 위 끝에서 떨어진 높이: 지붕 위에 걸려서 위쪽 큰 글과 안 겹친다
+const NAME_ABOVE: f32 = 28.0;
+const NAME_BACK: Color = Color::new(0.24, 0.16, 0.42, 1.0);
+const NAME_EDGE: Color = Color::new(1.0, 0.88, 0.50, 1.0);
+/// 문이 화면 밖일 때 가장자리에 뜨는 안내: 정보판 아래, 폰 버튼 위
+const POINTER_Y: f32 = 188.0;
+const POINTER_MARGIN: f32 = 10.0;
+const ARROW: f32 = 22.0;
+
+/// 문 지붕에 걸린 "돌아가는 문" 이름표의 자리 (맵 좌표). `gate`는 화면에 가까운 자리로 옮긴 문 네모.
+pub fn return_gate_name_rect(text: &TextPainter, gate: Rect) -> Rect {
+    let width = text.width(RETURN_GATE_NAME, NAME_TEXT) + 32.0;
+    Rect::new(gate.center().x - width / 2.0, gate.y - NAME_ABOVE, width, NAME_HEIGHT)
+}
+
+pub fn draw_return_gate_name(text: &TextPainter, name: Rect, alpha: f32) {
+    draw_name(text, name, 0.0, alpha);
+}
+
+fn draw_name(text: &TextPainter, r: Rect, text_shift: f32, alpha: f32) {
+    draw_pill(r.x, r.y, r.w, r.h, Color { a: alpha, ..NAME_EDGE });
+    draw_pill(r.x + 3.0, r.y + 3.0, r.w - 6.0, r.h - 6.0, Color { a: alpha, ..NAME_BACK });
+    text.centered(RETURN_GATE_NAME, r.center().x + text_shift, r.center().y + NAME_TEXT * 0.36, NAME_TEXT, Color { a: alpha, ..WHITE });
+}
+
+/// 문이 화면 밖이면 어느 쪽인지 (왼쪽 -1, 오른쪽 1). `from_view`는 화면 가운데에서 문 가운데까지다.
+fn pointer_side(from_view: f32) -> Option<f32> {
+    (from_view.abs() > VIRTUAL_WIDTH / 2.0).then(|| from_view.signum())
+}
+
+/// 화면 가장자리의 화살표와 "돌아가는 문" (화면 좌표). 문이 화면 안이면 안 그린다.
+pub fn draw_return_gate_pointer(text: &TextPainter, from_view: f32) {
+    let Some(side) = pointer_side(from_view) else { return };
+    let width = text.width(RETURN_GATE_NAME, NAME_TEXT) + 32.0 + ARROW;
+    let x = if side < 0.0 { POINTER_MARGIN } else { VIRTUAL_WIDTH - POINTER_MARGIN - width };
+    let r = Rect::new(x, POINTER_Y, width, NAME_HEIGHT);
+    draw_name(text, r, -side * ARROW / 2.0, 1.0);
+    let tip = vec2(r.center().x + side * (width / 2.0 - 10.0), r.center().y);
+    draw_triangle(tip, tip + vec2(-side * ARROW * 0.8, -ARROW / 2.0), tip + vec2(-side * ARROW * 0.8, ARROW / 2.0), NAME_EDGE);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_return_gate_already_open_shows_at_once_and_only_when_open() {
+        let rect = Rect::new(20_600.0, 294.0, GATE_WIDTH, GATE_HEIGHT);
+        let mut view = GateView::ready();
+        assert_eq!(view.shown(Some(rect)), Some((rect, 1.0)), "같은 밤에 다시 들어왔을 때");
+        assert_eq!(view.shown(None), None, "아직 안 열렸으면 없다");
+        view.on_opened();
+        assert_eq!(view.shown(Some(rect)), Some((rect, 0.0)), "처음 열릴 때는 서서히");
+    }
+
+    #[test]
+    fn the_pointer_shows_only_when_the_return_gate_is_off_screen() {
+        assert_eq!([-900.0, -400.0, 0.0, 470.0, 481.0].map(pointer_side), [Some(-1.0), None, None, None, Some(1.0)]);
+        assert!(POINTER_Y > crate::view::hud::hud_bottom(true, true), "정보판 아래");
+        assert!(POINTER_Y + NAME_HEIGHT < crate::view::qa::QA_BADGE.y);
+    }
 
     const TICK: f32 = 1.0 / 60.0;
 

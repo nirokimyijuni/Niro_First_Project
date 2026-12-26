@@ -15,6 +15,7 @@ use crate::logic::combat::CombatEvent;
 use crate::logic::boxes::{BoxMonster, Surprise, SurpriseDice};
 use crate::logic::game::Game;
 use crate::logic::gathering::Material;
+use crate::logic::monster_world::MonsterPlace;
 use crate::logic::player::Facing;
 use crate::logic::shop::{Armor, Potion};
 use crate::logic::weapon::{DroppedWeapon, Weapon};
@@ -35,10 +36,11 @@ const DICE_TRIES: u32 = 2000;
 /// 오른쪽 "QA" 표: 정보판과 곡괭이 안내 상자보다 아래, 폰 버튼·조이스틱과 먼 곳 (BUG-031).
 /// 상점·문제·제작대·멈춤 창이 열려 있으면 그리지도 받지도 않는다 (창의 칸·버튼을 가리지 않게).
 pub const QA_BADGE: Rect = Rect::new(VIRTUAL_WIDTH - 104.0, 228.0, 92.0, 48.0);
-const PANEL: Rect = Rect::new(80.0, 12.0, 800.0, 516.0);
-const CELL_W: f32 = 244.0;
+const PANEL: Rect = Rect::new(30.0, 12.0, 900.0, 516.0);
+const CELL_W: f32 = 205.0;
 const CELL_H: f32 = 50.0;
 const CELL_GAP: f32 = 6.0;
+const COLUMN_GAP: f32 = 13.0;
 /// 한 줄에 칸 수
 const CELLS_IN_COLUMN: usize = 8;
 /// 새 문제 보기 단축이 쓰는 시드 (누를 때마다 하나씩 올라서 다른 문제가 나온다)
@@ -80,11 +82,15 @@ pub enum QaAction {
     Cubes,
     /// 가장 가까운 도깨비 한 마리만 남긴다 (US-158)
     OneDokkaebi,
+    /// 남은 도깨비를 다 없앤다: 광석 비와 돌아가는 문까지 온다 (US-159)
+    NoDokkaebis,
+    /// 몬스터 세계의 이 곳으로 간다 (US-154)
+    ToPlace(MonsterPlace),
 }
 
 impl QaAction {
     /// 숫자 키 순서 (1~9, 0)
-    pub const ALL: [QaAction; 24] = [
+    pub const ALL: [QaAction; 30] = [
         QaAction::Coins,
         QaAction::Materials,
         QaAction::Items,
@@ -109,13 +115,19 @@ impl QaAction {
         QaAction::BeforeMorning,
         QaAction::Cubes,
         QaAction::OneDokkaebi,
+        QaAction::NoDokkaebis,
+        QaAction::ToPlace(MonsterPlace::Mountain),
+        QaAction::ToPlace(MonsterPlace::Volcano),
+        QaAction::ToPlace(MonsterPlace::Shop),
+        QaAction::ToPlace(MonsterPlace::Sea),
+        QaAction::ToPlace(MonsterPlace::River),
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             QaAction::Coins => "1 코인 3000",
             QaAction::Materials => "2 재료 채우기",
-            QaAction::Items => "3 아이템, 무기 (또 누르면 강화)",
+            QaAction::Items => "3 아이템 (또: 강화)",
             QaAction::DaySevenEvening => "4 7일째 저녁",
             QaAction::BeforeClear => "5 클리어 직전",
             QaAction::NightNow => "6 밤으로",
@@ -137,12 +149,19 @@ impl QaAction {
             QaAction::BeforeMorning => "아침 바로 전으로",
             QaAction::Cubes => "큐브 3개",
             QaAction::OneDokkaebi => "도깨비 한 마리만",
+            QaAction::NoDokkaebis => "도깨비 다 없애기",
+            QaAction::ToPlace(place) => place.name(),
         }
     }
 
     /// 원래 맵이나 동굴 자리로 옮기거나 거기에 무엇을 놓는 칸. 몬스터 세계에서는 막는다: x가 원래 맵과 달라서 주인공이 땅 밖에 서게 된다.
     fn needs_the_map(self) -> bool {
         matches!(self, QaAction::ToCave | QaAction::ToBox | QaAction::Dokkaebi | QaAction::AntennaOn | QaAction::AntennaHere | QaAction::GateNight | QaAction::ToMonsterWorld)
+    }
+
+    /// 몬스터 세계에서만 되는 칸
+    fn needs_dokkaebis(self) -> bool {
+        matches!(self, QaAction::OneDokkaebi | QaAction::NoDokkaebis)
     }
 
     /// 퀴즈 보기 단축이면 그 문제 종류.
@@ -176,10 +195,10 @@ impl QaAction {
     }
 }
 
-/// QA 창의 칸 자리 (가상 좌표): 세 줄로 여덟 칸씩
+/// QA 창의 칸 자리 (가상 좌표): 네 줄로 여덟 칸씩
 pub fn cell_rect(i: usize) -> Rect {
     let (col, row) = ((i / CELLS_IN_COLUMN) as f32, (i % CELLS_IN_COLUMN) as f32);
-    Rect::new(PANEL.x + 20.0 + col * (CELL_W + 20.0), PANEL.y + 64.0 + row * (CELL_H + CELL_GAP), CELL_W, CELL_H)
+    Rect::new(PANEL.x + 20.0 + col * (CELL_W + COLUMN_GAP), PANEL.y + 64.0 + row * (CELL_H + CELL_GAP), CELL_W, CELL_H)
 }
 
 pub fn qa_tap_at(point: Vec2) -> Option<QaAction> {
@@ -313,6 +332,12 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
         QaAction::OneDokkaebi => {
             game.leave_only_one_dokkaebi();
         }
+        QaAction::NoDokkaebis => {
+            game.defeat_all_dokkaebis();
+        }
+        QaAction::ToPlace(place) => {
+            game.go_to_monster_place(place);
+        }
         quiz => {
             if let Some(kind) = quiz.quiz_kind() {
                 open_puzzle(game, kind);
@@ -324,7 +349,7 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
 
 /// 단축을 하기 전에 막히는 칸이면 그 까닭 (몬스터 세계에서 원래 맵 칸, 원래 맵에서 몬스터 세계 칸).
 pub fn why_blocked(game: &Game, action: QaAction) -> Option<&'static str> {
-    if action == QaAction::OneDokkaebi && !game.is_in_monster_world() {
+    if action.needs_dokkaebis() && !game.is_in_monster_world() {
         return Some(USE_ONLY_IN_MONSTER_WORLD_TEXT);
     }
     (game.is_in_monster_world() && action.needs_the_map()).then_some(MONSTER_WORLD_QA_BLOCKED_TEXT)
@@ -623,6 +648,17 @@ mod tests {
         assert!(!g.is_in_monster_world() && !g.clock.is_night(), "진짜 06:00에 돌아온다");
     }
 
+    #[test]
+    fn place_cells_go_there_from_the_map_and_clearing_opens_the_return_gate() {
+        for place in MonsterPlace::ALL {
+            let mut g = game();
+            apply(&mut g, QaAction::ToPlace(place));
+            assert!(g.is_in_monster_world() && MonsterPlace::at(g.player.rect().center().x) == place, "{place:?}");
+            apply(&mut g, QaAction::NoDokkaebis);
+            assert!(g.combat.dokkaebis.list.is_empty() && g.return_gate_here().is_some());
+        }
+    }
+
     /// 몬스터 세계에서 어느 칸을 눌러도 주인공과 하늘 무기가 땅 밖에 놓이지 않는다.
     #[test]
     fn no_cell_moves_things_to_the_wrong_world() {
@@ -634,13 +670,21 @@ mod tests {
             let words = why_blocked(&g, action);
             apply(&mut g, action);
             assert!(g.is_in_monster_world(), "{action:?}");
-            // "도깨비 한 마리만"은 마릿수를 줄이는 것이 일이다
-            let dokkaebis = if action == QaAction::OneDokkaebi { 1 } else { dokkaebis };
-            assert_eq!((g.player.pos.x, g.combat.dokkaebis.list.len()), (x, dokkaebis), "{action:?}");
+            // "도깨비 한 마리만"과 "다 없애기"는 마릿수를 줄이는 것이, 곳 고르기는 그 곳으로 옮기는 것이 일이다
+            let dokkaebis = match action {
+                QaAction::OneDokkaebi => 1,
+                QaAction::NoDokkaebis => 0,
+                _ => dokkaebis,
+            };
+            assert_eq!(g.combat.dokkaebis.list.len(), dokkaebis, "{action:?}");
+            match action {
+                QaAction::ToPlace(place) => assert_eq!(MonsterPlace::at(g.player.rect().center().x), place),
+                _ => assert_eq!(g.player.pos.x, x, "{action:?}"),
+            }
             assert!(g.weapons.dropped.is_empty(), "{action:?}: 하늘 무기는 원래 맵에만 떨어진다");
             assert_eq!(words.is_some(), action.needs_the_map(), "{action:?}: 막힌 칸은 까닭을 알려 준다");
         }
-        assert!(QaAction::ALL.iter().all(|a| why_blocked(&game(), *a).is_none() || *a == QaAction::OneDokkaebi), "원래 맵에서는 막지 않는다");
+        assert!(QaAction::ALL.iter().all(|a| why_blocked(&game(), *a).is_some() == a.needs_dokkaebis()), "원래 맵에서는 막지 않는다");
     }
 
     #[test]

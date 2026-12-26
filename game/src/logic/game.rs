@@ -15,7 +15,7 @@ use super::gathering::{Gathering, Material, Mineable};
 use super::math::{MathQuiz, MathResult};
 use super::miss::Miss;
 use super::monster::SeededRandom;
-use super::monster_world::{dokkaebi_spots, free_spot_to_return, MonsterWorld, MonsterWorldEvent, RainOre};
+use super::monster_world::{dokkaebi_spots, free_spot_to_return, MonsterPlace, MonsterWorld, MonsterWorldEvent, RainOre};
 use super::mission::{Mission, MissionEvent, MissionKind, Missions};
 use super::player::{Facing, Player, PlayerInput};
 use super::practice::{practice_spawn_x, PracticeEvent, PracticeMonster};
@@ -27,7 +27,7 @@ use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
     ANTENNA_BUTTON_TEXT, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
     DOKKAEBI_COIN_DROP, DOKKAEBI_QA_SPAWN_DISTANCE, GATE_ENTER_BUTTON_TEXT, GATE_FIRST_DAY,
-    MONSTER_WORLD_ARRIVAL_X, MONSTER_WORLD_QA_SECONDS_BEFORE_MORNING, MONSTER_WORLD_RETURN_SAFE_SECONDS,
+    MONSTER_PLACE_QA_X, MONSTER_WORLD_ARRIVAL_X, MONSTER_WORLD_QA_SECONDS_BEFORE_MORNING, MONSTER_WORLD_RETURN_SAFE_SECONDS,
     CUBE_CATCH_MOST, CUBE_CATCH_RANGE, CUBE_COUNT, CUBE_SEED_MIX, DEV_FAST_FORWARD_SCALE, ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT,
     ENDER_FRUIT_EATEN_TEXT, MONSTER_WORLD_BORDER_X, MONSTER_WORLD_FAST_FORWARD_SCALE,
     CAVE_AWAY_Y, CAVE_ENTER_BUTTON_TEXT, CAVE_ENTRANCE_X, CAVE_EXIT_BUTTON_TEXT, CAVE_NAME, CAVE_OPEN_AT_NIGHT, CRAFTING_PAUSES_GAME,
@@ -161,6 +161,8 @@ pub enum Usable {
     Gate,
     /// 몬스터 세계의 도깨비 골 큐브 (US-155). 번호는 `Game::cubes_here` 순서다.
     Cube(usize),
+    /// 몬스터 세계의 돌아가는 문 (US-159). 자리는 `Game::return_gate_here`의 `Gate::door`.
+    ReturnGate,
 }
 
 impl Usable {
@@ -173,7 +175,7 @@ impl Usable {
             Usable::Workbench => WORKBENCH_BUTTON_TEXT,
             Usable::HouseDoor => HOUSE_DOOR_BUTTON_TEXT,
             Usable::Antenna => ANTENNA_BUTTON_TEXT,
-            Usable::Gate => GATE_ENTER_BUTTON_TEXT,
+            Usable::Gate | Usable::ReturnGate => GATE_ENTER_BUTTON_TEXT,
         }
     }
 }
@@ -232,6 +234,9 @@ pub struct Game {
     /// 주인공이 몬스터 세계에 있으면 Some (US-153). 이때 `player`는 `monster_world.ground` 좌표이고 원래 맵은 멈춰 있다. `in_cave`와 함께일 수 없다.
     monster_world: Option<MonsterWorld>,
     monster_world_events: Vec<MonsterWorldEvent>,
+    /// 마지막으로 몬스터 세계에 들어간 밤 (며칠째). 60마리를 다 잡아야 아침 전에 나올 수 있으니, 같은 밤에 또 들어가면 이미 다 잡은 곳이다 (US-159).
+    /// 다녀온 밤에는 못 끝낸 밤 미션의 벌도 없다 (D131).
+    monster_world_night: Option<u32>,
     /// 큐브 자리만 뽑는 주사위 (US-155). 몬스터 세계에 들어갈 때만 굴린다.
     cube_random: SeededRandom,
 }
@@ -267,6 +272,7 @@ impl Game {
             gate: None,
             monster_world: None,
             monster_world_events: Vec::new(),
+            monster_world_night: None,
             cube_random: SeededRandom::new(seed ^ CUBE_SEED_MIX),
             gathering: Gathering::on_world(&world, &cave_world, seed),
             crafting: Crafting::default(),
@@ -386,7 +392,7 @@ impl Game {
         // 아침이 오면 저절로 돌아온다 (US-157). 싸움(update_combat)보다 먼저라서 체력 채우기와 7일째 클리어는 원래 맵에서 평소처럼 한 번 일어난다.
         // `?qa`가 시계만 넘겨도 낮에는 남아 있지 않는다.
         if self.is_in_monster_world() && (morning_came || !self.clock.is_night()) {
-            self.return_from_monster_world();
+            self.return_in_the_morning();
         }
         self.close_gate_after_its_night();
 
@@ -489,14 +495,14 @@ impl Game {
     }
 
     /// 06:00: 밤 미션을 끝낸다. 체력 지키기는 체력이 다시 차기 전의 체력으로 본다.
-    /// 실패하면 체력이 준다. 몬스터 세계에 있으면 못 끝낸 미션은 벌 없이 조용히 끝난다 (부모님 결정 2026-12-26). 7일째 클리어 아침에는 줄이지 않는다 (니로 임시). 성공하면 코인을 준다.
+    /// 실패하면 체력이 준다. 몬스터 세계에 다녀온 밤이면 (문으로 먼저 나왔어도) 못 끝낸 미션은 벌 없이 조용히 끝난다 (부모님 결정 2026-12-26). 7일째 클리어 아침에는 줄이지 않는다 (니로 임시). 성공하면 코인을 준다.
     /// 그다음 쓰러지지 않았고 클리어 아침이 아니면 새 낮 미션을 낸다.
     fn end_night_mission_and_start_day(&mut self, day_number: u32, events: &mut Vec<GameEvent>) {
         if self.is_over() {
             return;
         }
         let clear_morning = day_number.saturating_sub(1) >= DAYS_TO_CLEAR;
-        if self.is_in_monster_world() {
+        if self.monster_world_night == Some(day_number.saturating_sub(1)) {
             self.missions.forget_unfinished_night_mission(self.combat.health.hp());
         }
         match self.missions.end_night_mission(self.combat.health.hp()) {
@@ -1005,6 +1011,7 @@ impl Game {
         let mut spots: Vec<(Usable, Rect)> = Vec::new();
         if self.is_in_monster_world() {
             spots.extend(self.cubes_here().iter().enumerate().map(|(i, rect)| (Usable::Cube(i), *rect)));
+            spots.extend(self.return_gate_here().map(|gate| (Usable::ReturnGate, gate.door())));
         } else if self.in_cave {
             spots.push((Usable::CaveExit, self.cave_world.cave_exit()));
             spots.extend(ready(&self.gathering.ore_lumps).into_iter().map(|(i, rect)| (Usable::OreLump(i), rect)));
@@ -1073,6 +1080,7 @@ impl Game {
             }
             Usable::Antenna => self.pick_antenna(),
             Usable::Gate => self.enter_monster_world(),
+            Usable::ReturnGate => self.leave_monster_world(|at| MonsterWorldEvent::LeftByGate { at }),
         }
     }
 
@@ -1567,31 +1575,58 @@ impl Game {
         self.monster_world.is_some()
     }
 
-    /// 지난번 뒤로 생긴 몬스터 세계 일(도착, 모두 잡음, 돌아옴)을 모두 받는다. 화면이 `update` 뒤에 부른다.
+    /// 지난번 뒤로 생긴 몬스터 세계 일(도착, 들어선 곳, 모두 잡음, 돌아옴 등)을 모두 받는다. 화면이 `update` 뒤에 부른다.
     pub fn take_monster_world_events(&mut self) -> Vec<MonsterWorldEvent> {
         std::mem::take(&mut self.monster_world_events)
     }
 
     /// 열린 저승문으로 들어간다. 문 앞에서 E 키나 "들어가기" 버튼을 새로 누르면 `use_thing`이 부른다. 문이 없으면 아무 일도 없다.
+    /// 60마리를 다 잡고 나온 밤에 또 들어가면 도깨비·큐브·상은 없고 돌아가는 문만 있다 (US-159).
     fn enter_monster_world(&mut self) {
         let Some(gate) = self.gate_here() else {
             return;
         };
-        let monster_world = MonsterWorld::new(gate.opened_from_x, &mut self.cube_random);
+        let finished_tonight = self.monster_world_night == Some(gate.night_of_day);
+        let (monster_world, dokkaebis) = if finished_tonight {
+            (MonsterWorld::already_finished(gate), Vec::new())
+        } else {
+            (MonsterWorld::new(gate, &mut self.cube_random), dokkaebi_spots())
+        };
+        self.monster_world_night = Some(gate.night_of_day);
         self.gathering.stop_mining();
         self.combat.day_number = self.clock.day_number();
-        self.combat.meet_dokkaebis(&dokkaebi_spots(), monster_world.ground.ground_y);
+        self.combat.meet_dokkaebis(&dokkaebis, monster_world.ground.ground_y);
         self.monster_world = Some(monster_world);
         self.put_player_on_ground(MONSTER_WORLD_ARRIVAL_X);
         self.player.facing = Facing::Right;
         self.monster_world_events.push(MonsterWorldEvent::Arrived { at: self.player.rect().center() });
+        self.tell_monster_place();
     }
 
-    /// 아침이 되어 저승문을 열었던 자리로 돌아온다. 막혔으면 가장 가까운 빈 땅이고, 잠깐 다치지 않는다 (임시-226).
-    /// 못 주운 광석은 가방에 들어온다 (US-158).
-    fn return_from_monster_world(&mut self) {
-        // 마지막 도깨비가 바로 앞 프레임의 쿵이나 주사기총으로 없어졌으면 상은 여기서 받는다.
+    /// 지금 있는 곳에 들어섰다고 알린다 (`PlaceEntered`).
+    fn tell_monster_place(&mut self) {
+        let at = self.player.rect().center();
+        if let Some(monster_world) = &mut self.monster_world {
+            self.monster_world_events.push(monster_world.tell_place(at));
+        }
+    }
+
+    /// 몬스터 세계에 열려 있는 돌아가는 문 (US-159). 화면은 이것이 Some일 때 저승문과 같은 그림을 그린다.
+    pub fn return_gate_here(&self) -> Option<Gate> {
+        self.monster_world.as_ref()?.return_gate
+    }
+
+    /// 아침이 되어 저절로 돌아온다 (US-157).
+    fn return_in_the_morning(&mut self) {
+        // 마지막 도깨비가 바로 앞 프레임의 쿵이나 주사기총으로 없어졌으면 상은 여기서 받는다. 이제 떠나니 돌아가는 문은 열지 않는다.
         self.reward_when_all_dokkaebis_are_gone();
+        self.leave_monster_world(|at| MonsterWorldEvent::Returned { at });
+    }
+
+    /// 저승문을 열었던 자리로 돌아온다. 막혔으면 가장 가까운 빈 땅이고, 잠깐 다치지 않는다 (임시-226).
+    /// 못 주운 광석은 가방에 들어온다 (US-158). `told`는 돌아온 자리로 만드는 마지막 소식이다.
+    /// 시계와 체력, 멈춰 있던 원래 맵은 건드리지 않는다: 문으로 나왔으면 밤이 그대로 이어진다 (US-159).
+    fn leave_monster_world(&mut self, told: fn(Vec2) -> MonsterWorldEvent) {
         let Some(monster_world) = self.monster_world.take() else {
             return;
         };
@@ -1601,18 +1636,22 @@ impl Game {
         if !monster_world.ores.is_empty() {
             self.monster_world_events.push(MonsterWorldEvent::LeftOresPutInBag { count: monster_world.ores.len() as u32 });
         }
-        // 큐브를 캐던 번호로 원래 맵의 나무를 이어서 캐지 않게 한다.
-        self.gathering.stop_mining();
+        // 큐브를 캐던 번호로 원래 맵의 나무를 이어서 캐지 않고, 지금 누르고 있는 버튼이 돌아온 자리의 집 문이나 나무에 쓰이지 않게 한다.
+        self.forget_mining();
         self.combat.dokkaebis.list.clear();
-        self.put_player_on_ground(free_spot_to_return(&self.world, monster_world.opened_from_x));
+        self.put_player_on_ground(free_spot_to_return(&self.world, monster_world.came_through.opened_from_x));
         self.player.pos.x = self.world.wrap_x(self.player.pos.x);
         self.combat.health.stay_safe_for(MONSTER_WORLD_RETURN_SAFE_SECONDS);
-        self.monster_world_events.push(MonsterWorldEvent::Returned { at: self.player.rect().center() });
+        self.monster_world_events.push(told(self.player.rect().center()));
     }
 
     /// 몬스터 세계의 한 프레임: 공격과 도깨비, 떨어진 광석 줍기만 있다. 원래 맵의 몬스터·미스·무기·시민과 기다리는 문제는 그대로 멈춰 있다.
     fn fight_in_monster_world(&mut self, input: &PlayerInput, dt: f32, events: &mut Vec<GameEvent>) {
         let body = self.player.rect();
+        let on_ground = self.player.on_ground;
+        if let Some(monster_world) = &mut self.monster_world {
+            self.monster_world_events.extend(monster_world.notice_place(body, on_ground));
+        }
         let mut happened = Vec::new();
         if input.attack_pressed {
             happened = self.combat.attack_with(body, self.player.facing, self.weapons.held_attack(), self.attack_reach());
@@ -1622,19 +1661,34 @@ impl Game {
         }
         self.drop_dokkaebi_coins(&happened, events);
         events.extend(happened.into_iter().map(GameEvent::Combat));
-        self.reward_when_all_dokkaebis_are_gone();
+        self.reward_and_open_return_gate();
         self.pick_rain_ores(dt);
     }
 
     /// 도깨비 60마리 상 (US-158): 잡았든 쓰러뜨렸든 모두 없어지면 한 번 들어온 동안 한 번만 광석 비가 내리고 갑옷이 가방에 들어온다.
-    fn reward_when_all_dokkaebis_are_gone(&mut self) {
+    /// 이번에 상을 받았으면 true.
+    fn reward_when_all_dokkaebis_are_gone(&mut self) -> bool {
         let all_gone = self.combat.dokkaebis.list.is_empty() && !self.combat.health.is_down();
         let at = self.player.rect().center();
-        if let Some(monster_world) = self.monster_world.as_mut().filter(|m| all_gone && !m.all_defeated_told) {
-            monster_world.all_defeated_told = true;
-            monster_world.start_ore_rain(at.x);
-            self.gathering.bag.dia_rarelite_armors += 1;
-            self.monster_world_events.push(MonsterWorldEvent::AllDefeated { at });
+        let Some(monster_world) = self.monster_world.as_mut().filter(|m| all_gone && !m.all_defeated_told) else {
+            return false;
+        };
+        monster_world.all_defeated_told = true;
+        monster_world.start_ore_rain(at.x);
+        self.gathering.bag.dia_rarelite_armors += 1;
+        self.monster_world_events.push(MonsterWorldEvent::AllDefeated { at });
+        true
+    }
+
+    /// 60마리째가 없어진 순간: 상을 받고, 바로 가까이에 돌아가는 문이 열린다 (US-159).
+    fn reward_and_open_return_gate(&mut self) {
+        if !self.reward_when_all_dokkaebis_are_gone() {
+            return;
+        }
+        let x = self.player.rect().center().x;
+        if let Some(monster_world) = &mut self.monster_world {
+            let at = monster_world.open_return_gate(x);
+            self.monster_world_events.push(MonsterWorldEvent::ReturnGateOpened { at });
         }
     }
 
@@ -1693,7 +1747,7 @@ impl Game {
         self.gathering.bag.caught_dokkaebis += caught;
         self.monster_world_events.push(MonsterWorldEvent::CubeUsed { at, caught });
         self.monster_world_events.extend(spots.into_iter().map(|at| MonsterWorldEvent::DokkaebiCaught { at }));
-        self.reward_when_all_dokkaebis_are_gone();
+        self.reward_and_open_return_gate();
         true
     }
 
@@ -1746,8 +1800,32 @@ impl Game {
         true
     }
 
+    /// 남은 도깨비를 한꺼번에 없앤다 (`?qa` 전용). 상과 돌아가는 문까지 바로 온다. 없어진 도깨비는 잡은 것도 쓰러뜨린 것도 아니다.
+    /// 몬스터 세계가 아니거나, 남은 도깨비가 없거나, 판이 끝났으면 아무 일 없이 false다.
+    pub fn defeat_all_dokkaebis(&mut self) -> bool {
+        if !self.is_in_monster_world() || self.is_over() || self.combat.dokkaebis.list.is_empty() {
+            return false;
+        }
+        self.combat.dokkaebis.list.clear();
+        self.reward_and_open_return_gate();
+        true
+    }
+
+    /// 몬스터 세계의 `place`로 옮긴다 (`?qa` 전용). 몬스터 세계가 아니면 먼저 들어간다.
+    /// 창이 열려 있거나 판이 끝났으면 아무 일 없이 false다.
+    pub fn go_to_monster_place(&mut self, place: MonsterPlace) -> bool {
+        if !self.can_use_potion_now() || !(self.is_in_monster_world() || self.go_to_monster_world()) {
+            return false;
+        }
+        self.gathering.stop_mining();
+        self.put_player_on_ground(place.area().x + MONSTER_PLACE_QA_X);
+        self.tell_monster_place();
+        true
+    }
+
     /// 바로 몬스터 세계로 간다 (`?qa` 전용): 저승문을 열 수 있는 밤으로 가서, 문이 없으면 열고 들어간다.
     /// 창이 열려 있거나 판이 끝났거나 이미 거기 있으면 아무 일 없이 false다.
+    /// 60마리를 다 잡고 나온 밤이면 진짜로 다시 들어갈 때처럼 도깨비가 없다. 다시 보려면 아침을 지나서 부른다.
     pub fn go_to_monster_world(&mut self) -> bool {
         if !self.can_use_potion_now() || self.is_waiting_to_open_quiz() || !self.go_to_gate_night_with_antenna() {
             return false;
