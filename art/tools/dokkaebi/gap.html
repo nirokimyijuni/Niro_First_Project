@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><body style="margin:8px;background:#ddd"><div id="m"></div><script type="module">
+const load=async s=>{const i=new Image();i.src=s;await i.decode();return i};
+const names=['/spritecook/niro.png','/spritecook/zombie.png','/three/dokkaebi/dokkaebi-front-96x128.png'];
+const c=document.createElement('canvas');c.width=3*300+20;c.height=420;const x=c.getContext('2d');x.fillStyle='#bde';x.fillRect(0,0,c.width,c.height);x.imageSmoothingEnabled=false;
+let info=[];
+for(let k=0;k<3;k++){const im=await load(names[k]);x.drawImage(im,10+k*300,10,288,384);
+ const t=document.createElement('canvas');t.width=im.width;t.height=im.height;const tx=t.getContext('2d');tx.drawImage(im,0,0);const d=tx.getImageData(0,0,im.width,im.height).data;
+ const set=new Set();let dark={};for(let i=0;i<d.length;i+=4){if(d[i+3]>100){set.add((d[i]>>3)+','+(d[i+1]>>3)+','+(d[i+2]>>3));const l=d[i]+d[i+1]+d[i+2];if(l<150){const q=d[i]+','+d[i+1]+','+d[i+2];dark[q]=(dark[q]||0)+1}}}
+ const top=Object.entries(dark).sort((a,b)=>b[1]-a[1]).slice(0,3);info.push(names[k]+' colors(5bit)='+set.size+' darkTop='+JSON.stringify(top));}
+x.fillStyle='#000';x.font='16px sans-serif';['니로','좀비','도깨비 v2'].forEach((n,k)=>x.fillText(n,14+k*300,410));
+document.body.append(c);document.getElementById('m').textContent=info.join(' | ');
+if(location.search.includes('save'))await fetch('/save/style-gap.png',{method:'POST',body:c.toDataURL('image/png')});
+</script>
