@@ -2,8 +2,9 @@
 //!
 //! - 뿔에 닿으면 체력이 줄지 않고 (`DOKKAEBI_HORN_ATTACK` 0), 방망이에 맞으면 줄어든다 (`DOKKAEBI_CLUB_ATTACK` 1).
 //! - 방망이는 들어 올리는 동안 도깨비가 멈춰 서서, 플레이어가 피할 틈이 있다.
-//! - 이 스토리만으로는 일반 맵의 밤 몬스터에 섞이지 않는다. `Combat::spawn_dokkaebi`가 불러낼 때만 나온다
-//!   (몬스터 세계 US-153이 생기면 거기서 부른다, `?qa`는 `Game::spawn_dokkaebi_near_player`).
+//! - 일반 맵의 밤 몬스터에 섞이지 않는다. 몬스터 세계(US-153)에 들어갈 때 60마리가 한꺼번에 나오고
+//!   (`Combat::meet_dokkaebis`), `?qa`는 해변에 불러낸다 (`Game::spawn_dokkaebi_near_player`).
+//! - 서로 `DOKKAEBI_MIN_GAP`보다 가까이 서지 않고 (BUG-043), 방망이는 한 번에 `DOKKAEBI_MAX_CLUBS_UP`마리까지만 든다.
 //! - 맞고 쓰러지는 일과 플레이어 체력은 `combat.rs`가 맡는다.
 
 use super::combat::CombatEvent;
@@ -12,7 +13,7 @@ use super::player::Facing;
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
     DOKKAEBI_CLUB_REACH, DOKKAEBI_CLUB_REST_SECONDS, DOKKAEBI_CLUB_START_DISTANCE, DOKKAEBI_CLUB_WINDUP_SECONDS,
-    DOKKAEBI_HEIGHT, DOKKAEBI_HIT_FLASH_SECONDS, DOKKAEBI_HP, DOKKAEBI_HP_GROWS_WITH_DAYS, DOKKAEBI_WALK_SPEED, DOKKAEBI_WIDTH,
+    DOKKAEBI_GAP_SPARE, DOKKAEBI_MAX_CLUBS_UP, DOKKAEBI_MIN_GAP, DOKKAEBI_HEIGHT, DOKKAEBI_HIT_FLASH_SECONDS, DOKKAEBI_HP, DOKKAEBI_HP_GROWS_WITH_DAYS, DOKKAEBI_WALK_SPEED, DOKKAEBI_WIDTH,
 };
 use macroquad::math::{Rect, Vec2};
 
@@ -36,6 +37,8 @@ pub struct Dokkaebi {
     pub facing: Facing,
     /// 독약 포션의 독 (US-071).
     pub poison: Poison,
+    /// 걷고 싶지만 앞이 막혔거나 차례를 기다리느라 제자리에 서 있으면 true. 화면은 걷는 그림 대신 선 그림을 쓴다.
+    pub is_waiting: bool,
     seconds_in_state: f32,
     hit_flash_seconds_left: f32,
 }
@@ -56,6 +59,7 @@ impl Dokkaebi {
             state: DokkaebiState::Walking,
             facing: Facing::Right,
             poison: Poison::default(),
+            is_waiting: false,
             seconds_in_state: 0.0,
             hit_flash_seconds_left: 0.0,
         }
@@ -117,9 +121,17 @@ impl Dokkaebi {
         really_overlaps(zone, player_rect)
     }
 
+    /// 혼자 있을 때의 `step_among`.
+    #[cfg(test)]
+    fn step(&mut self, step: f32, player_rect: Rect, world: &World, events: &mut Vec<CombatEvent>) -> bool {
+        let alone = Orders { goal_x: player_rect.center().x, make_room: false, may_raise_club: true };
+        self.step_among(step, player_rect, alone, world, events)
+    }
+
     /// 짧은 시간 `step` 동안 움직이기. 이번에 방망이를 내리쳤고 그게 플레이어에게 닿았으면 `ClubStruck`을 `events`에 넣고
     /// true를 돌려준다. (닿지 않아도 내리친 순간은 `ClubStruck`이 온다. `hit_player`로 구별한다.)
-    fn step(&mut self, step: f32, player_rect: Rect, world: &World, events: &mut Vec<CombatEvent>) -> bool {
+    fn step_among(&mut self, step: f32, player_rect: Rect, orders: Orders, world: &World, events: &mut Vec<CombatEvent>) -> bool {
+        self.is_waiting = false;
         self.hit_flash_seconds_left = (self.hit_flash_seconds_left - step).max(0.0);
         self.seconds_in_state += step;
         let player_x = player_rect.center().x;
@@ -127,10 +139,16 @@ impl Dokkaebi {
         match self.state {
             DokkaebiState::Walking => {
                 self.facing = if shortest_dx(self.rect().center().x, player_x) < 0.0 { Facing::Left } else { Facing::Right };
-                if self.player_is_close(player_rect) {
+                let is_close = !orders.make_room && self.player_is_close(player_rect);
+                if is_close && orders.may_raise_club {
                     self.change_state(DokkaebiState::RaisingClub);
+                } else if is_close {
+                    self.is_waiting = true;
                 } else {
-                    self.pos.x = walk_x(self.rect(), player_x, DOKKAEBI_WALK_SPEED * step, world);
+                    let longest_move = DOKKAEBI_WALK_SPEED * step;
+                    let x_before = self.pos.x;
+                    self.pos.x = walk_x(self.rect(), orders.goal_x, longest_move, world);
+                    self.is_waiting = shortest_dx(x_before, self.pos.x).abs() < longest_move / 2.0;
                 }
                 false
             }
@@ -153,6 +171,43 @@ impl Dokkaebi {
     }
 }
 
+/// 도깨비 하나가 이번 걸음에 지킬 것. `Dokkaebis`가 양옆 도깨비를 보고 정한다.
+#[derive(Debug, Clone, Copy)]
+struct Orders {
+    /// 몸 가운데가 갈 곳. 앞이 비었으면 플레이어 자리, 막혔으면 앞 도깨비에서 간격만큼 떨어진 곳이다.
+    goal_x: f32,
+    /// 옆 도깨비와 너무 가까워서 물러날 차례면 true. 물러나는 동안은 방망이를 들지 않는다.
+    make_room: bool,
+    /// 방망이를 든 도깨비가 아직 `DOKKAEBI_MAX_CLUBS_UP`마리보다 적으면 true.
+    may_raise_club: bool,
+}
+
+impl Orders {
+    /// 자리는 모두 플레이어에서 잰 거리다 (왼쪽이 음수). `left`와 `right`는 바로 옆 도깨비.
+    /// 너무 가까운 둘 가운데 플레이어에게서 먼 쪽이 물러난다.
+    fn beside_neighbors(place: f32, left: Option<f32>, right: Option<f32>, player_x: f32, may_raise_club: bool) -> Orders {
+        let keep = DOKKAEBI_MIN_GAP + DOKKAEBI_GAP_SPARE;
+        let leftmost = left.map_or(f32::NEG_INFINITY, |left| left + keep);
+        let rightmost = right.map_or(f32::INFINITY, |right| right - keep);
+        let is_left_of_player = place < 0.0;
+        let make_room = if is_left_of_player {
+            right.is_some_and(|right| right - place < DOKKAEBI_MIN_GAP)
+        } else {
+            left.is_some_and(|left| place - left < DOKKAEBI_MIN_GAP)
+        };
+        let goal = if make_room && is_left_of_player {
+            rightmost
+        } else if make_room {
+            leftmost
+        } else if leftmost <= rightmost {
+            0.0_f32.clamp(leftmost, rightmost)
+        } else {
+            place
+        };
+        Orders { goal_x: player_x + goal, make_room, may_raise_club }
+    }
+}
+
 /// 맵에 있는 도깨비 전부.
 pub struct Dokkaebis {
     pub list: Vec<Dokkaebi>,
@@ -165,11 +220,40 @@ impl Dokkaebis {
 
     /// 짧은 시간 `step` 동안 모두 움직인다. 방망이에 맞은 플레이어가 있으면 true (맞은 방망이 수가 아니라 있고 없고).
     pub fn step(&mut self, step: f32, player_rect: Rect, world: &World, events: &mut Vec<CombatEvent>) -> bool {
+        let player_x = player_rect.center().x;
+        let place_of = |dokkaebi: &Dokkaebi| shortest_dx(player_x, dokkaebi.rect().center().x);
+        // 왼쪽부터 줄을 세우면 바로 옆 도깨비만 보면 된다. 하나씩 차례로 움직여서 둘이 함께 다가가 겹치는 일이 없다.
+        let mut line: Vec<(f32, usize)> = self.list.iter().enumerate().map(|(index, d)| (place_of(d), index)).collect();
+        line.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut clubs_up = self.clubs_up();
         let mut player_was_hit = false;
-        for dokkaebi in &mut self.list {
-            player_was_hit |= dokkaebi.step(step, player_rect, world, events);
+        for i in 0..line.len() {
+            let (place, index) = line[i];
+            let left = i.checked_sub(1).map(|i| line[i].0);
+            let right = line.get(i + 1).map(|next| next.0);
+            let orders = Orders::beside_neighbors(place, left, right, player_x, clubs_up < DOKKAEBI_MAX_CLUBS_UP);
+            let dokkaebi = &mut self.list[index];
+            let was_walking = dokkaebi.state == DokkaebiState::Walking;
+            player_was_hit |= dokkaebi.step_among(step, player_rect, orders, world, events);
+            if was_walking && dokkaebi.state == DokkaebiState::RaisingClub {
+                clubs_up += 1;
+            }
+            line[i].0 = place_of(dokkaebi);
         }
         player_was_hit
+    }
+
+    /// 지금 방망이를 들고 있는 도깨비 수.
+    pub fn clubs_up(&self) -> usize {
+        self.list.iter().filter(|d| d.state == DokkaebiState::RaisingClub).count()
+    }
+
+    /// `center_x`나, 거기서 `away`(-1 왼쪽, 1 오른쪽) 쪽으로 다른 도깨비와 간격이 나는 가장 가까운 자리.
+    pub fn free_spot_from(&self, center_x: f32, away: f32) -> f32 {
+        let is_free = |x: &f32| self.list.iter().all(|d| shortest_dx(*x, d.rect().center().x).abs() >= DOKKAEBI_MIN_GAP);
+        // 한 마리는 많아야 세 자리를 막는다.
+        let spots = (0..=self.list.len() * 3).map(|i| center_x + away * i as f32 * (DOKKAEBI_MIN_GAP + DOKKAEBI_GAP_SPARE));
+        spots.clone().find(is_free).unwrap_or(center_x)
     }
 
     /// 뿔(몸)이 플레이어 몸에 닿았는지. 선으로만 닿은 건 뺀다.

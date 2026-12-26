@@ -9,7 +9,7 @@ use super::sky::night;
 use super::text::TextPainter;
 use super::touch::{draw_pickaxe_shape, draw_star, glow_pulse};
 use crate::logic::game::{Game, Usable};
-use crate::config::{CRAFT_IRON_MARK, CRAFT_WOOD_MARK, PICKAXE_SHAPE, SLAM_BUTTON_TEXT};
+use crate::config::{CRAFT_IRON_MARK, CRAFT_WOOD_MARK, GATE_ENTER_TAG_TEXT, PICKAXE_SHAPE, SLAM_BUTTON_TEXT};
 use crate::logic::gathering::{Bag, Material};
 use crate::logic::world::nearest_copy;
 use macroquad::prelude::*;
@@ -252,6 +252,10 @@ const TAG_GAP: f32 = 14.0;
 const TAG_BOB: f32 = 10.0;
 const TAG_BOUNCES_PER_SECOND: f32 = 2.0;
 const KEY_SIZE: f32 = 46.0;
+/// 저승문 표시 글의 크기, 글이 차지하는 폭, 키 그림 위에 더 쓰는 높이
+const GATE_TAG_TEXT: f32 = 30.0;
+const GATE_TAG_WIDTH: f32 = 230.0;
+const GATE_TAG_LINE: f32 = 40.0;
 /// 쿵 표시를 주인공 몸 네모 위로 더 띄우는 높이 (그림 머리가 몸 네모보다 위로 나온다), 자동차를 타면 더
 const PLAYER_HEAD_ROOM: f32 = 34.0;
 const CAR_SEAT_ROOM: f32 = 36.0;
@@ -274,6 +278,7 @@ fn usable_rect(game: &Game, usable: Usable, view_x: f32) -> Option<Rect> {
         Usable::CaveEntrance => game.world.cave_entrance()?,
         Usable::Workbench => game.world.workbench()?,
         Usable::HouseDoor => game.world.house_door()?,
+        Usable::Gate => game.gate_here()?.door(),
     };
     Some(nearest_copy(r, view_x))
 }
@@ -306,7 +311,7 @@ fn usable_tag_anchor(game: &Game, view_x: f32) -> Option<(Rect, &'static str)> {
     }
     // 해변에서 쿵 할 수 있으면 (US-081/082): 주인공 머리 위에 E (폰은 "쿵!" 말풍선, 버튼은 캐기 자리)
     match game.usable_in_reach() {
-        Some(usable) => usable_rect(game, usable, view_x).map(|r| (r, usable.button_text())),
+        Some(usable) => usable_rect(game, usable, view_x).map(|r| (r, tag_text(usable))),
         None if game.slam_power_here().is_some() => {
             // 머리(안테나·모자)와 자동차 자리 위로 띄운다
             let lift = PLAYER_HEAD_ROOM + if game.gathering.bag.riding_car { CAR_SEAT_ROOM } else { 0.0 };
@@ -317,10 +322,24 @@ fn usable_tag_anchor(game: &Game, view_x: f32) -> Option<(Rect, &'static str)> {
     }
 }
 
+/// 물건 위에 뜨는 글. 저승문은 바로 옆 동굴의 "들어가기"와 구별되게 이름을 넣는다. 폰 버튼 글은 `button_text` 그대로다 (버튼이 작다).
+fn tag_text(usable: Usable) -> &'static str {
+    match usable {
+        Usable::Gate => GATE_ENTER_TAG_TEXT,
+        other => other.button_text(),
+    }
+}
+
 /// 머리 위 표시가 통통 튀며 차지할 수 있는 칸 전체 (화면 좌표). 큰 문구가 이 칸을 피한다 (BUG-030).
 pub fn usable_tag_screen_rect(game: &Game, view_x: f32, camera_left: f32) -> Option<Rect> {
-    let (r, _) = usable_tag_anchor(game, view_x)?;
-    Some(tag_space(r, camera_left))
+    let (r, label) = usable_tag_anchor(game, view_x)?;
+    let space = tag_space(r, camera_left);
+    if label != GATE_ENTER_TAG_TEXT {
+        return Some(space);
+    }
+    // PC는 키 그림 위에 글이 한 줄 더 있고, 글도 더 넓다
+    let more = Rect::new(space.center().x - GATE_TAG_WIDTH / 2.0, space.y - GATE_TAG_LINE, GATE_TAG_WIDTH, space.h + GATE_TAG_LINE);
+    Some(more)
 }
 
 /// 물건 자리 `r`(맵 좌표) 위의 표시 칸 (화면 좌표). E 키·말풍선 중 큰 쪽과 튀는 높이까지 넣는다.
@@ -341,6 +360,9 @@ pub fn draw_usable_tag(text: &TextPainter, game: &Game, view_x: f32, camera_left
     }
     if label == SLAM_BUTTON_TEXT {
         text.left(SLAM_BUTTON_TEXT, r.center().x + KEY_SIZE / 2.0 + 8.0, bottom - 10.0, 34.0, SPARKLE);
+    }
+    if label == GATE_ENTER_TAG_TEXT {
+        text.centered(label, r.center().x, bottom - KEY_SIZE - 10.0, GATE_TAG_TEXT, WHITE);
     }
     // 문·동굴 입구·출구는 ↑로도 들어간다 (부모님 결정 2026-11-15): [↑] / [E]. ↑ 글자는 Jua에 없어서 화살표 그림으로.
     if super::input::up_enters(game.usable_in_reach()) {

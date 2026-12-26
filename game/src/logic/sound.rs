@@ -585,11 +585,12 @@ pub enum Track {
     Night,
     Cave,
     Shop,
+    MonsterWorld,
 }
 
 impl Track {
-    /// 받는 순서: 타이틀 → 낮 → 밤(동굴 포함) → 상점
-    pub const LOAD_ORDER: [Track; 5] = [Track::Title, Track::Day, Track::Night, Track::Cave, Track::Shop];
+    /// 받는 순서: 타이틀 → 낮 → 밤(동굴 포함) → 상점 → 몬스터 세계 (2일째 밤에야 쓴다)
+    pub const LOAD_ORDER: [Track; 6] = [Track::Title, Track::Day, Track::Night, Track::Cave, Track::Shop, Track::MonsterWorld];
 
     /// `sounds/music/` 아래 파일 이름
     pub fn file_name(self) -> &'static str {
@@ -599,6 +600,7 @@ impl Track {
             Track::Night => MUSIC_NIGHT_FILE,
             Track::Cave => MUSIC_CAVE_FILE,
             Track::Shop => MUSIC_SHOP_FILE,
+            Track::MonsterWorld => MUSIC_MONSTER_WORLD_FILE,
         }
     }
 
@@ -629,6 +631,7 @@ pub struct MusicSituation {
     pub scene: MusicScene,
     pub phase: Phase,
     pub in_cave: bool,
+    pub in_monster_world: bool,
     pub shop_open: bool,
 }
 
@@ -642,23 +645,31 @@ impl MusicSituation {
         } else {
             MusicScene::Playing
         };
-        MusicSituation { scene, phase: game.clock.phase(), in_cave: game.in_cave, shop_open: game.shop.is_open() }
+        MusicSituation {
+            scene,
+            phase: game.clock.phase(),
+            in_cave: game.in_cave,
+            in_monster_world: game.is_in_monster_world(),
+            shop_open: game.shop.is_open(),
+        }
     }
 
     /// 타이틀·캐릭터 고르기·로고처럼 게임이 없는 장면.
     pub fn menu(scene: MusicScene) -> MusicSituation {
-        MusicSituation { scene, phase: Phase::Day, in_cave: false, shop_open: false }
+        MusicSituation { scene, phase: Phase::Day, in_cave: false, in_monster_world: false, shop_open: false }
     }
 }
 
 /// 지금 나와야 할 곡. None이면 음악이 없다 (로고, 쓰러진 뒤, 클리어).
-/// 우선순위: 상점 > 동굴 > 밤 > 낮. 제작대·가방·퀴즈·멈춤 창은 곡을 바꾸지 않는다 (US-114).
+/// 우선순위: 상점 > 몬스터 세계 > 동굴 > 밤 > 낮. 제작대·가방·퀴즈·멈춤 창은 곡을 바꾸지 않는다 (US-114).
 pub fn choose_track(s: &MusicSituation) -> Option<Track> {
     match s.scene {
         MusicScene::Logo | MusicScene::GameOver | MusicScene::Cleared => None,
         MusicScene::Title | MusicScene::CharacterSelect => Some(Track::Title),
         MusicScene::Playing => Some(if s.shop_open {
             Track::Shop
+        } else if s.in_monster_world {
+            Track::MonsterWorld
         } else if s.in_cave {
             Track::Cave
         } else if s.phase == Phase::Night {
@@ -728,7 +739,7 @@ impl LoadItem {
     }
 }
 
-/// `눌러서 시작` 뒤에 받는 순서: 효과음 전부 → 음악(타이틀 → 낮 → 밤 → 상점).
+/// `눌러서 시작` 뒤에 받는 순서: 효과음 전부 → 음악(타이틀 → 낮 → 밤 → 상점 → 몬스터 세계).
 /// 같은 파일은 한 번만 (밤·동굴, 맞힘·연습 맞힘 등). 파일이 없는 소리는 뺀다.
 pub fn loading_order() -> Vec<LoadItem> {
     let mut items: Vec<LoadItem> = Vec::new();
@@ -1231,7 +1242,7 @@ mod tests {
     // ---- 음악 ----
 
     fn playing(phase: Phase, in_cave: bool, shop_open: bool) -> MusicSituation {
-        MusicSituation { scene: MusicScene::Playing, phase, in_cave, shop_open }
+        MusicSituation { scene: MusicScene::Playing, phase, in_cave, in_monster_world: false, shop_open }
     }
 
     #[test]
@@ -1256,7 +1267,7 @@ mod tests {
     #[test]
     fn game_over_and_clear_stop_music_even_in_shop_or_cave() {
         for scene in [MusicScene::GameOver, MusicScene::Cleared] {
-            let s = MusicSituation { scene, phase: Phase::Night, in_cave: true, shop_open: true };
+            let s = MusicSituation { scene, phase: Phase::Night, in_cave: true, in_monster_world: true, shop_open: true };
             assert_eq!(choose_track(&s), None);
         }
     }
@@ -1295,7 +1306,7 @@ mod tests {
     #[test]
     fn music_files_are_distinct_except_night_cave() {
         let names: HashSet<&str> = Track::LOAD_ORDER.iter().map(|t| t.file_name()).collect();
-        assert_eq!(names.len(), 4);
+        assert_eq!(names.len(), 5);
     }
 
     #[test]
@@ -1320,7 +1331,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(music, vec![Track::Title, Track::Day, Track::Night, Track::Shop]); // 동굴은 밤 파일이라 따로 안 받는다
+        assert_eq!(music, vec![Track::Title, Track::Day, Track::Night, Track::Shop, Track::MonsterWorld]); // 동굴은 밤 파일이라 따로 안 받는다
     }
 
     #[test]

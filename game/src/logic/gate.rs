@@ -1,11 +1,12 @@
 //! 저승문 (US-152, D121~D125): 2일째 밤부터 안테나를 쓰면 바로 옆 땅에 열리고, 아침에 닫힌다.
 //!
 //! - 문은 아무것도 막지 않고, 몬스터가 부수지 못한다.
-//! - 언제 열고 닫는지는 `Game`이 맡는다. 문 안으로 들어가기는 US-153이다.
+//! - 언제 열고 닫는지는 `Game`이 맡는다. 들어가면 몬스터 세계다 (`monster_world.rs`).
 
 use super::world::{really_overlaps, World};
 use crate::config::{
-    ANTENNA_HOUSE_LEFT, ANTENNA_HOUSE_RIGHT, GATE_ALREADY_OPEN_TEXT, GATE_DAYTIME_TEXT, GATE_DISTANCE,
+    ANTENNA_HOUSE_LEFT, ANTENNA_HOUSE_RIGHT, GATE_ALREADY_OPEN_TEXT, GATE_DAYTIME_TEXT, GATE_DISTANCE, GATE_DOOR_HEIGHT,
+    GATE_DOOR_WIDTH,
     GATE_FIRST_NIGHT_TEXT, GATE_HEIGHT, GATE_INSIDE_TEXT, GATE_NO_ANTENNA_TEXT, GATE_SEARCH_STEP, GATE_SEARCH_TRIES, GATE_WIDTH,
 };
 use macroquad::math::Rect;
@@ -53,6 +54,12 @@ impl CantOpenGate {
 }
 
 impl Gate {
+    /// 하얀 입구의 네모. 문 네모의 가운데에 있고 바닥이 같다. 들어가기는 이것으로 본다.
+    pub fn door(&self) -> Rect {
+        let bottom = self.rect.y + self.rect.h;
+        Rect::new(self.rect.center().x - GATE_DOOR_WIDTH / 2.0, bottom - GATE_DOOR_HEIGHT, GATE_DOOR_WIDTH, GATE_DOOR_HEIGHT)
+    }
+
     /// 몸이 `body`인 플레이어가 여는 문. 오른쪽 바로 옆부터 오른쪽·왼쪽을 번갈아 조금씩 멀리 찾아보고,
     /// `GATE_SEARCH_TRIES`번 안에 빈자리가 없으면 쓴 자리에 연다 (아이 결정: 아무 데서나 열린다).
     /// 쓴 자리에서는 발밑 높이에 세운다: 산꼭대기에서 써도 바위 속에 묻히지 않는다.

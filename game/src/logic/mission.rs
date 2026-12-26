@@ -128,6 +128,11 @@ pub struct Mission {
 }
 
 impl Mission {
+    /// 체력 지키기 미션이고 체력 `hp`면 성공인지.
+    fn kept_health(&self, hp: u32) -> bool {
+        self.kind == MissionKind::KeepHealth && hp >= self.goal
+    }
+
     /// 진행 글. 체력 지키기는 `count` 자리에 지금 체력이 들어간 미션으로 부른다 (`Game::mission_now`).
     pub fn progress_text(&self) -> String {
         self.kind.progress_text(self.count, self.goal)
@@ -269,7 +274,7 @@ impl Missions {
     /// 돌려주는 값: Some(true) 성공, Some(false) 실패, None 끝낼 미션이 없었다.
     pub fn end_night_mission(&mut self, hp_before_refill: u32) -> Option<bool> {
         let going = self.current.filter(|m| m.state == MissionState::Going && !m.kind.is_day_mission())?;
-        if going.kind == MissionKind::KeepHealth && hp_before_refill >= going.goal {
+        if going.kept_health(hp_before_refill) {
             let mission = self.current.as_mut()?;
             mission.state = MissionState::Succeeded;
             self.events.push(MissionEvent::Succeeded { kind: going.kind });
@@ -277,6 +282,15 @@ impl Missions {
         }
         self.fail_going_mission(false);
         Some(false)
+    }
+
+    /// 몬스터 세계에 다녀온 밤 (부모님 결정 2026-12-26): 못 끝낸 밤 미션을 실패로 치지 않고 조용히 없앤다. `end_night_mission` 바로 앞에 부른다.
+    /// 체력을 지켰으면 그대로 두어서 평소처럼 성공한다.
+    pub fn forget_unfinished_night_mission(&mut self, hp_before_refill: u32) {
+        let unfinished = |m: &Mission| m.state == MissionState::Going && !m.kind.is_day_mission() && !m.kept_health(hp_before_refill);
+        if self.current.as_ref().is_some_and(unfinished) {
+            self.current = None;
+        }
     }
 
     /// 하는 중인 낮(또는 밤) 미션을 실패로 끝낸다. 실패했으면 true.

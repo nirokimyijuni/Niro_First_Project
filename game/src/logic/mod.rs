@@ -19,6 +19,7 @@ pub mod math;
 pub mod miss;
 pub mod mission;
 pub mod monster;
+pub mod monster_world;
 pub mod player;
 pub mod practice;
 pub mod puzzle;

@@ -59,7 +59,8 @@ pub fn other_notice_up(effects: &Effects, gathered: &GatherView) -> bool {
 /// `other_notice`: 미스가 미션을 말하는 3초, 처음 나무를 캤을 때 곡괭이 안내 4초 동안은 같은 위쪽 가운데 자리를 그 안내가 먼저 쓴다.
 /// 그동안만 말풍선을 숨긴다 (게임·단계는 그대로 간다).
 pub fn bubble_text(game: &Game, touch_mode: bool, other_notice: bool) -> Option<&'static str> {
-    if other_notice {
+    // 몬스터 세계에서는 원래 맵 이야기(캐기, 미스 찾기)를 하지 않는다. 돌아오면 이어진다 (US-153)
+    if other_notice || game.is_in_monster_world() {
         return None;
     }
     let step = game.tutorial.current_step()?;

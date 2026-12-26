@@ -303,8 +303,13 @@
         // 게임(Rust)이 첫 화면을 그린 뒤 부른다 (game/src/view/web.rs). 안내·버튼은 덮개와 함께 사라진다.
         importObject.env.loading_done = function () {
             if (loadingSlowTimer) { clearTimeout(loadingSlowTimer); loadingSlowTimer = null; }
-            var el = document.getElementById("loading");
-            if (el) el.remove();
+            loadingEl.remove();
+        };
+        // 덮개를 치운 뒤 꼭 필요한 그림을 끝내 못 받았을 때 게임이 부른다 (BUG-049): 같은 덮개를 다시 덮고 안내를 보여 준다.
+        var loadingEl = document.getElementById("loading");
+        importObject.env.loading_failed = function () {
+            if (!loadingEl.isConnected) document.body.appendChild(loadingEl);
+            loadingHelp("failed");
         };
         // 게임이 소리를 낼 수 있는지 (game/src/view/web.rs, US-118 로고 목소리). 번들이 맨 처음 만든 AudioContext가 재생용이다.
         importObject.env.sound_running = function () {
@@ -469,8 +474,7 @@
             canvasEl.style.height = h;
             document.documentElement.style.height = h;
             document.body.style.height = h;
-            var loadingEl = document.getElementById("loading");
-            if (loadingEl) loadingEl.style.height = h;
+            loadingEl.style.height = h;
         }
         fillSafeArea();
         window.addEventListener("resize", fillSafeArea);

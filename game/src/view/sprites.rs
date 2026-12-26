@@ -1,7 +1,7 @@
 //! 캐릭터 그리기 + 움직임(애니메이션).
 //! 원화가 캐릭터마다 한 장뿐이라, 늘이기·통통 튀기·기울이기로 움직이는 느낌을 낸다.
 
-use crate::logic::dokkaebi::DokkaebiState;
+use crate::logic::dokkaebi::{Dokkaebi, DokkaebiState};
 use crate::logic::player::{Facing, Motion};
 use crate::logic::skeleton::{Projectile, ProjectileKind, SkeletonStage};
 use crate::logic::weapon::Weapon;
@@ -229,6 +229,14 @@ pub fn dokkaebi_pose(state: DokkaebiState, t: f32, raise: f32, facing: Facing) -
     }
 }
 
+/// 도깨비가 `t`초에 보여 줄 그림과 몸짓. 걷고 싶어도 제자리에서 기다리는 중이면 선 모습이다.
+pub fn dokkaebi_look(dokkaebi: &Dokkaebi, t: f32) -> (DokkaebiFrame, Pose) {
+    if dokkaebi.is_waiting {
+        return (DokkaebiFrame::Stand, pose(Motion::Idle, t, false));
+    }
+    (dokkaebi_frame(dokkaebi.state, t), dokkaebi_pose(dokkaebi.state, t, dokkaebi.club_raise_progress(), dokkaebi.facing))
+}
+
 /// 그림 한 장 전체의 높이와, 발을 땅에 맞추려고 아래로 내릴 거리 (그림 아래 여백만큼). `ink_height`는 그림이 있는 부분 높이.
 pub fn dokkaebi_picture_size(ink_height: f32) -> (f32, f32) {
     let ink_rows = (DOKKAEBI_INK_BOTTOM - DOKKAEBI_INK_TOP + 1) as f32;
@@ -240,6 +248,16 @@ pub fn dokkaebi_picture_size(ink_height: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_dokkaebi_stands_instead_of_walking_in_place() {
+        let mut dokkaebi = Dokkaebi::new_on_day(2, 300.0, 440.0);
+        assert_ne!(dokkaebi_look(&dokkaebi, 0.0).0, DokkaebiFrame::Stand);
+        dokkaebi.is_waiting = true;
+        for t in [0.0, 0.7, 1.4] {
+            assert_eq!(dokkaebi_look(&dokkaebi, t), (DokkaebiFrame::Stand, pose(Motion::Idle, t, false)));
+        }
+    }
 
     #[test]
     fn dokkaebi_walks_with_two_frames_holds_the_club_and_stands_when_resting() {

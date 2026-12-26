@@ -6,7 +6,7 @@
 use super::hud::draw_pill;
 use super::screen::{VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::text::TextPainter;
-use crate::config::DAYS_TO_CLEAR;
+use crate::config::{DAYS_TO_CLEAR, MONSTER_WORLD_QA_BLOCKED_TEXT};
 use crate::logic::antenna::AntennaPlace;
 use crate::logic::english::EnglishQuestionMaker;
 use crate::logic::math::{MathQuestionMaker, MathQuiz};
@@ -37,10 +37,10 @@ const DICE_TRIES: u32 = 2000;
 pub const QA_BADGE: Rect = Rect::new(VIRTUAL_WIDTH - 104.0, 248.0, 92.0, 52.0);
 const PANEL: Rect = Rect::new(80.0, 12.0, 800.0, 516.0);
 const CELL_W: f32 = 244.0;
-const CELL_H: f32 = 58.0;
+const CELL_H: f32 = 50.0;
 const CELL_GAP: f32 = 6.0;
 /// 한 줄에 칸 수
-const CELLS_IN_COLUMN: usize = 7;
+const CELLS_IN_COLUMN: usize = 8;
 /// 새 문제 보기 단축이 쓰는 시드 (누를 때마다 하나씩 올라서 다른 문제가 나온다)
 static QUIZ_SEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
@@ -72,11 +72,15 @@ pub enum QaAction {
     AntennaHere,
     /// 안테나를 가지고 저승문을 열 수 있는 밤으로 간다 (US-152)
     GateNight,
+    /// 바로 몬스터 세계로 간다 (US-153)
+    ToMonsterWorld,
+    /// 06:00 바로 앞으로 간다 (US-157). 몬스터 세계에 있으면 곧 돌아온다
+    BeforeMorning,
 }
 
 impl QaAction {
     /// 숫자 키 순서 (1~9, 0)
-    pub const ALL: [QaAction; 20] = [
+    pub const ALL: [QaAction; 22] = [
         QaAction::Coins,
         QaAction::Materials,
         QaAction::Items,
@@ -97,6 +101,8 @@ impl QaAction {
         QaAction::AntennaOn,
         QaAction::AntennaHere,
         QaAction::GateNight,
+        QaAction::ToMonsterWorld,
+        QaAction::BeforeMorning,
     ];
 
     pub fn label(self) -> &'static str {
@@ -121,7 +127,14 @@ impl QaAction {
             QaAction::AntennaOn => "안테나 켜기",
             QaAction::AntennaHere => "안테나 앞에 놓기",
             QaAction::GateNight => "저승문 밤으로",
+            QaAction::ToMonsterWorld => "몬스터 세계로",
+            QaAction::BeforeMorning => "아침 바로 전으로",
         }
+    }
+
+    /// 원래 맵이나 동굴 자리로 옮기거나 거기에 무엇을 놓는 칸. 몬스터 세계에서는 막는다: x가 원래 맵과 달라서 주인공이 땅 밖에 서게 된다.
+    fn needs_the_map(self) -> bool {
+        matches!(self, QaAction::ToCave | QaAction::ToBox | QaAction::Dokkaebi | QaAction::AntennaOn | QaAction::AntennaHere | QaAction::GateNight | QaAction::ToMonsterWorld)
     }
 
     /// 퀴즈 보기 단축이면 그 문제 종류.
@@ -155,7 +168,7 @@ impl QaAction {
     }
 }
 
-/// QA 창의 칸 자리 (가상 좌표): 세 줄로 일곱 칸씩
+/// QA 창의 칸 자리 (가상 좌표): 세 줄로 여덟 칸씩
 pub fn cell_rect(i: usize) -> Rect {
     let (col, row) = ((i / CELLS_IN_COLUMN) as f32, (i % CELLS_IN_COLUMN) as f32);
     Rect::new(PANEL.x + 20.0 + col * (CELL_W + 20.0), PANEL.y + 64.0 + row * (CELL_H + CELL_GAP), CELL_W, CELL_H)
@@ -197,6 +210,9 @@ impl Qa {
 /// 단축 하나를 게임에 적용한다. 상태만 바꾸고 규칙(쓰기·사기·싸움)은 그대로 logic이 한다.
 /// 불러낸 도깨비의 `DokkaebiAppeared`처럼 효과로 보여 줄 일이 생기면 그 이벤트를 돌려준다 (없으면 None).
 pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
+    if game.is_in_monster_world() && action.needs_the_map() {
+        return None;
+    }
     match action {
         QaAction::Coins => {
             let have = game.wallet.coins();
@@ -230,7 +246,7 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
                 }
             }
             // 무기를 이미 다 가졌으면 또 누를 때마다 하늘 무기 셋이 주인공 위로 떨어진다: 줍기만 해도 강화 (US-127~130 확인용)
-            if had_all {
+            if had_all && !game.is_in_monster_world() {
                 let x = game.player.rect().center().x;
                 for w in [Weapon::Sword, Weapon::Axe, Weapon::Gun] {
                     game.weapons.dropped.push(DroppedWeapon::above(w, x, &game.world));
@@ -277,6 +293,12 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
         QaAction::GateNight => {
             game.go_to_gate_night_with_antenna();
         }
+        QaAction::ToMonsterWorld => {
+            game.go_to_monster_world();
+        }
+        QaAction::BeforeMorning => {
+            game.go_to_just_before_morning();
+        }
         quiz => {
             if let Some(kind) = quiz.quiz_kind() {
                 open_puzzle(game, kind);
@@ -284,6 +306,11 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
         }
     }
     None
+}
+
+/// 단축을 하기 전에 막히는 칸이면 그 까닭 (몬스터 세계에서 원래 맵 칸).
+pub fn why_blocked(game: &Game, action: QaAction) -> Option<&'static str> {
+    (game.is_in_monster_world() && action.needs_the_map()).then_some(MONSTER_WORLD_QA_BLOCKED_TEXT)
 }
 
 /// 단축을 한 뒤 큰 글로 알려 줄 것: 안테나가 어디 있는지 (없으면 None).
@@ -551,6 +578,38 @@ mod tests {
         assert_eq!(g.why_cant_open_gate(), None);
         assert!(g.gate_here().is_none(), "문은 가방에서 안테나를 써야 열린다");
         assert!(QaAction::GateNight.key().is_none(), "숫자 키 없이 표만");
+    }
+
+    #[test]
+    fn monster_world_cells_go_there_and_to_the_morning() {
+        use crate::logic::player::PlayerInput;
+        let mut g = game();
+        apply(&mut g, QaAction::ToMonsterWorld);
+        assert!(g.is_in_monster_world());
+        apply(&mut g, QaAction::BeforeMorning);
+        assert!(g.is_in_monster_world() && g.clock.is_night() && g.clock.seconds_left_in_phase() < 3.0);
+        for _ in 0..240 {
+            g.update(&PlayerInput::default(), 1.0 / 60.0);
+        }
+        assert!(!g.is_in_monster_world() && !g.clock.is_night(), "진짜 06:00에 돌아온다");
+    }
+
+    /// 몬스터 세계에서 어느 칸을 눌러도 주인공과 하늘 무기가 땅 밖에 놓이지 않는다.
+    #[test]
+    fn no_cell_moves_things_to_the_wrong_world() {
+        for action in QaAction::ALL {
+            let mut g = game();
+            apply(&mut g, QaAction::Items);
+            apply(&mut g, QaAction::ToMonsterWorld);
+            let (x, dokkaebis) = (g.player.pos.x, g.combat.dokkaebis.list.len());
+            let words = why_blocked(&g, action);
+            apply(&mut g, action);
+            assert!(g.is_in_monster_world(), "{action:?}");
+            assert_eq!((g.player.pos.x, g.combat.dokkaebis.list.len()), (x, dokkaebis), "{action:?}");
+            assert!(g.weapons.dropped.is_empty(), "{action:?}: 하늘 무기는 원래 맵에만 떨어진다");
+            assert_eq!(words.is_some(), action.needs_the_map(), "{action:?}: 막힌 칸은 까닭을 알려 준다");
+        }
+        assert!(QaAction::ALL.iter().all(|a| why_blocked(&game(), *a).is_none()), "원래 맵에서는 막지 않는다");
     }
 
     #[test]

@@ -262,8 +262,14 @@ pub const DOKKAEBI_CLUB_WINDUP_SECONDS: f32 = 0.6;
 pub const DOKKAEBI_CLUB_REST_SECONDS: f32 = 1.2;
 /// 쓰러뜨리면 떨어뜨리는 코인 수 (임시-207)
 pub const DOKKAEBI_COIN_DROP: u32 = 1;
-/// 한 화면에 함께 있을 수 있는 도깨비 수 (US-153: 화면에 4마리까지)
+/// `?qa`로 해변에 불러낼 수 있는 도깨비 수. 몬스터 세계는 `MONSTER_WORLD_DOKKAEBI_COUNT`마리다.
 pub const DOKKAEBI_MAX_ON_SCREEN: usize = 4;
+/// 도깨비끼리 몸 가운데가 적어도 이만큼 떨어져 있다 (픽셀, BUG-043). 몸 폭(54)보다 넓어서 몇 마리인지 보인다.
+pub const DOKKAEBI_MIN_GAP: f32 = 60.0;
+/// 도깨비가 스스로 맞추는 간격에 더하는 여유 (픽셀). 소수점 오차로 `DOKKAEBI_MIN_GAP` 안에 들어가지 않게 한다.
+pub const DOKKAEBI_GAP_SPARE: f32 = 1.0;
+/// 동시에 방망이를 들 수 있는 도깨비 수 (D128, 임시). 나머지는 가까이에서 기다린다.
+pub const DOKKAEBI_MAX_CLUBS_UP: usize = 4;
 /// `?qa`로 불러낼 때 플레이어 앞 이만큼 떨어진 곳에 선다 (픽셀)
 pub const DOKKAEBI_QA_SPAWN_DISTANCE: f32 = 220.0;
 /// 도깨비 첫 등장 말 (임시, 아이가 바꿀 수 있음)
@@ -834,13 +840,16 @@ pub const ANTENNA_FOUND_TEXT: &str = "안테나를 찾았어요!";
 
 /// 며칠째 밤부터 저승문을 열 수 있는지 (아이 답: 1일째는 안 되고 2일째부터). 밤은 18:00부터 다음 06:00까지가 한 날이다.
 pub const GATE_FIRST_DAY: u32 = 2;
-/// 저승문 크기 (픽셀, 그림에서 투명한 가장자리를 뺀 크기). 그림(128×128)을 1.375배로 그리면
-/// 하얀 입구가 약 52×64라서 캐릭터 몸(48×64)이 쏙 들어간다.
+/// 저승문이 서는 자리의 크기 (픽셀). 빈자리를 찾을 때 쓴다. 그림(208×192)은 1배로 그려서 이 네모보다
+/// 양옆으로 약 20픽셀, 위로 약 27픽셀 더 나간다 (막는 것이 아니라 그림뿐이다). 입구의 가운데가 이 네모의 가운데다.
 pub const GATE_WIDTH: f32 = 150.0;
 pub const GATE_HEIGHT: f32 = 146.0;
+/// 하얀 입구의 크기 (픽셀, 그림 안 x 59~148, y 108~186). 캐릭터 몸(48×64)이 넉넉히 들어간다. 들어가기는 이 네모로 본다.
+pub const GATE_DOOR_WIDTH: f32 = 89.0;
+pub const GATE_DOOR_HEIGHT: f32 = 78.0;
 /// 안테나를 쓴 자리에서 문 가운데까지의 거리 (픽셀). 열리자마자 몸에 닿지 않는다.
 pub const GATE_DISTANCE: f32 = 100.0;
-/// 바로 옆이 막혔으면 이만큼씩 더 멀리, 오른쪽과 왼쪽을 이만큼 번 찾아본다. 가장 먼 자리도 화면 안에 다 보인다.
+/// 바로 옆이 막혔으면 이만큼씩 더 멀리, 오른쪽과 왼쪽을 이만큼 번 찾아본다. 가장 먼 자리(400픽셀)도 문 네모는 화면 안에 다 보이고, 그림의 지붕 끝만 약 15픽셀 나갈 수 있다.
 pub const GATE_SEARCH_STEP: f32 = 20.0;
 pub const GATE_SEARCH_TRIES: usize = 16;
 /// 열렸을 때 글과 열 수 없을 때 글
@@ -850,6 +859,56 @@ pub const GATE_INSIDE_TEXT: &str = "밖에서 써요";
 pub const GATE_DAYTIME_TEXT: &str = "밤에 써요";
 pub const GATE_FIRST_NIGHT_TEXT: &str = "아직은 안 돼요. 내일 밤에 가요";
 pub const GATE_ALREADY_OPEN_TEXT: &str = "저승문이 벌써 열려 있어요";
+/// 폰 버튼 글
+pub const GATE_ENTER_BUTTON_TEXT: &str = "들어가기";
+/// 문 위에 뜨는 글. 옆에 있는 동굴의 "들어가기"와 헷갈리지 않게 문 이름을 넣는다 (화면 전용).
+pub const GATE_ENTER_TAG_TEXT: &str = "저승문 들어가기";
+
+// ---- M13 몬스터 세계 (US-153, US-157, D126~D130. 도깨비 60마리는 아이 답, 나머지는 임시) ----
+
+/// 첫 장소 이름 (아이 그림 목록의 첫 이름)
+pub const MONSTER_WORLD_NAME: &str = "도깨비산";
+/// 한 번에 나오는 도깨비 수 (아이 답, D128). 쓰러지면 그 밤에는 다시 안 나온다.
+pub const MONSTER_WORLD_DOKKAEBI_COUNT: usize = 60;
+/// 땅 너비 (픽셀, 화면 6개). 해변 맵처럼 옆으로 이어진다. 60마리가 약 91픽셀씩 떨어져 선다.
+pub const MONSTER_WORLD_WIDTH: f32 = SCREEN_WIDTH * 6.0;
+/// 땅의 왼쪽 끝 x. 원래 맵(0 ~ `MAP_WIDTH`)과 아주 멀리 두어서, x만 보고도 어느 세계인지 알고 두 세계의 것이 서로 닿지 않는다.
+pub const MONSTER_WORLD_LEFT: f32 = 20_000.0;
+/// x가 이보다 크면 몬스터 세계다. 두 세계 사이의 빈 곳이다.
+pub const MONSTER_WORLD_BORDER_X: f32 = MONSTER_WORLD_LEFT / 2.0;
+/// 도착하는 자리 (몸 가운데 x)
+pub const MONSTER_WORLD_ARRIVAL_X: f32 = MONSTER_WORLD_LEFT + SCREEN_WIDTH / 2.0;
+/// 도착 자리에서 이만큼 안에는 처음에 도깨비 몸이 없다 (픽셀)
+pub const MONSTER_WORLD_CLEAR_AROUND: f32 = 160.0;
+/// 아침에 돌아온 뒤 다치지 않는 시간 (초, 임시-226)
+pub const MONSTER_WORLD_RETURN_SAFE_SECONDS: f32 = 2.0;
+/// 하늘(위, 아래)과 땅 색 (빨강, 초록, 파랑). 보랏빛 하늘과 어두운 보라 땅 (임시-220, 아이에게 묻는 중)
+pub const MONSTER_WORLD_SKY_TOP_RGB: (u8, u8, u8) = (58, 36, 104);
+pub const MONSTER_WORLD_SKY_BOTTOM_RGB: (u8, u8, u8) = (150, 104, 190);
+pub const MONSTER_WORLD_GROUND_RGB: (u8, u8, u8) = (62, 42, 84);
+/// 뒤쪽 산, 앞쪽 산, 산 아래 안개 색 (화면 전용, 임시-220). 안개가 밝아서 앞에 선 도깨비의 어두운 다리가 보인다.
+pub const MONSTER_WORLD_FAR_MOUNTAIN_RGB: (u8, u8, u8) = (112, 76, 160);
+pub const MONSTER_WORLD_NEAR_MOUNTAIN_RGB: (u8, u8, u8) = (88, 58, 130);
+pub const MONSTER_WORLD_MIST_RGB: (u8, u8, u8) = (172, 136, 206);
+/// 도착했을 때, 모두 잡았을 때 글
+pub const MONSTER_WORLD_ARRIVED_TEXT: &str = "몬스터 세계에 왔어요!";
+pub const MONSTER_WORLD_ALL_DEFEATED_TEXT: &str = "도깨비를 모두 잡았어요!";
+/// 아침에 돌아올 때 글. 꼬끼오가 먼저 나오고 다음 글이 이어진다 (아이 말)
+pub const MONSTER_WORLD_ROOSTER_TEXT: &str = "꼬끼오~ 도깨비들이 없어졌어요";
+pub const MONSTER_WORLD_RETURNED_TEXT: &str = "아침이 되어서 몬스터 세계에서 원래 세상으로 돌아왔어요";
+/// `?qa`로 아침 바로 앞으로 갈 때 06:00까지 남기는 시간 (초). 게임 시계로 05:57쯤이다.
+pub const MONSTER_WORLD_QA_SECONDS_BEFORE_MORNING: f32 = 2.0;
+/// `?qa`에서 원래 맵에서만 되는 칸을 몬스터 세계에서 눌렀을 때 글
+pub const MONSTER_WORLD_QA_BLOCKED_TEXT: &str = "몬스터 세계에서는 안 돼요";
+/// 오갈 때 화면이 하얘지는 시간과 걷히는 시간 (초, 화면 전용). 부드럽게 한 번뿐이다.
+pub const WHITE_RISE_SECONDS: f32 = 0.35;
+pub const WHITE_FADE_SECONDS: f32 = 0.9;
+/// 돌아온 글 하나가 보이는 시간 (초). 두 글이 차례로 나온다. 다른 큰 글(2.2초)보다 길어서 아이가 끝까지 읽는다.
+pub const MONSTER_WORLD_WORDS_SECONDS: f32 = 3.2;
+/// 도착 글이 사라진 뒤 가까운 도깨비의 첫인사가 보이는 시간 (초)
+pub const MONSTER_WORLD_HELLO_SECONDS: f32 = 2.2;
+/// 인사하는 두 도깨비가 이보다 가까우면 말풍선이 겹쳐서 하나만 말한다 (픽셀)
+pub const MONSTER_WORLD_HELLO_GAP: f32 = 300.0;
 
 // ---- M8 상점 (stories/backlog.md M8 맨 위 표, docs/02-plan.md D65·D71. 임시-N은 아이·부모가 언제든 바꿀 수 있다) ----
 
@@ -1508,6 +1567,8 @@ pub const MUSIC_DAY_FILE: &str = "day_overworld.ogg";
 pub const MUSIC_NIGHT_FILE: &str = "night_musicbox.ogg";
 pub const MUSIC_CAVE_FILE: &str = MUSIC_NIGHT_FILE;
 pub const MUSIC_SHOP_FILE: &str = "shop_urban.ogg";
+/// 몬스터 세계 (아이가 고른 Spooky Tune, D129)
+pub const MUSIC_MONSTER_WORLD_FILE: &str = "monster_world.ogg";
 
 /// 아이가 고르는 소리 (파일 이름들 중 `*_CHOICE` 번째를 쓴다. 바꾸려면 번호만 고친다)
 /// 몬스터 쓰러짐: 0 뿅, 1 퐁, 2 띠용
@@ -1595,3 +1656,5 @@ pub const SKATES_WHEEL_RADIUS: f32 = 4.5;
 pub const SKATES_MIN_LENGTH: f32 = 26.0;
 /// 테두리 두께 (가상 화면 픽셀)
 pub const SKATES_OUTLINE: f32 = 1.5;
+/// 그림·글꼴을 못 받았을 때 다시 받기 전에 쉬는 시간 (초). 적힌 개수만큼만 다시 받는다 (BUG-049, 로건).
+pub const LOAD_RETRY_WAITS_SECONDS: [f64; 3] = [0.5, 1.0, 2.0];

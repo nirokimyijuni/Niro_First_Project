@@ -13,8 +13,10 @@ use crate::logic::character::CharacterKind;
 use super::sprites::DokkaebiFrame;
 use crate::logic::skeleton::SkeletonStage;
 use crate::logic::weapon::Weapon;
+use crate::config::LOAD_RETRY_WAITS_SECONDS;
 use macroquad::prelude::*;
 use std::collections::VecDeque;
+use std::future::Future;
 
 pub const FONT_PATH: &str = "assets/fonts/Jua-Regular.ttf";
 pub const CHARACTER_SHEET_PATH: &str = "assets/sprites/characters.png";
@@ -302,7 +304,55 @@ pub type FileResult = Result<Vec<u8>, macroquad::Error>;
 /// 파일을 모두 동시에 요청하고 다 올 때까지 기다린다. 결과는 `paths` 차례 그대로 (실패도 그 자리에).
 /// 한 장씩 차례로 받으면 서버 왕복이 쌓여 폰에서 오래 걸린다.
 pub async fn fetch_all(paths: &[String]) -> Vec<FileResult> {
-    join_in_order(paths.iter().map(|p| Box::pin(load_file(p))).collect()).await
+    join_in_order(paths.iter().map(|p| Box::pin(load_with_retry(p))).collect()).await
+}
+
+/// 파일 하나를 받는다. 못 받으면 `LOAD_RETRY_WAITS_SECONDS`만큼 쉬었다가 다시 받고, 횟수를 다 쓰면 마지막 실패를 돌려준다 (BUG-049).
+async fn load_with_retry(path: &str) -> FileResult {
+    retry(|| load_file(path), |file| is_usable(path, file), wait_seconds).await
+}
+
+/// `load`가 쓸 만한 결과를 줄 때까지, 처음 한 번 + 쉬는 시간 개수만큼만 되풀이한다.
+async fn retry<T, L: Future<Output = T>, W: Future<Output = ()>>(mut load: impl FnMut() -> L, good: impl Fn(&T) -> bool, wait: impl Fn(f64) -> W) -> T {
+    let mut result = load().await;
+    for seconds in LOAD_RETRY_WAITS_SECONDS {
+        if good(&result) {
+            break;
+        }
+        wait(seconds).await;
+        result = load().await;
+    }
+    result
+}
+
+async fn wait_seconds(seconds: f64) {
+    let until = get_time() + seconds;
+    while get_time() < until {
+        next_frame().await;
+    }
+}
+
+/// 받은 파일을 쓸 수 있는지. 그림 대신 웹페이지 글 같은 것이 왔으면(PNG 표시가 없으면) 못 받은 것으로 본다.
+fn is_usable(path: &str, file: &FileResult) -> bool {
+    file.as_ref().is_ok_and(|bytes| !path.ends_with(".png") || bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+}
+
+/// 없으면 게임을 시작할 수 없는 그림: 캐릭터, 좀비, 스켈레톤, 미스, 무기, 아이템. 나머지 그림은 없으면 그 그림만 안 그린다.
+fn is_required(path: &str) -> bool {
+    [CHARACTER_SHEET_PATH, ZOMBIE_PATH, MISS_PATH, MISS_CITIZEN_BOMB_PATH, WEAPON_SWORD_PATH, WEAPON_AXE_PATH, WEAPON_GUN_PATH].contains(&path)
+        || SKELETON_PATHS.contains(&path)
+        || ITEM_PATHS.contains(&path)
+}
+
+/// 꼭 필요한 그림이 모두 왔는지 (`files`는 `paths` 차례)
+fn required_all_here(paths: &[String], files: &[FileResult]) -> bool {
+    paths.iter().zip(files).all(|(path, file)| !is_required(path) || is_usable(path, file))
+}
+
+/// 웹페이지에 "불러오지 못했어요 / 다시 하기"를 띄우고 여기서 멈춘다. "다시 하기"는 페이지를 새로 연다.
+async fn stop_with_load_failed() -> ! {
+    super::web::show_load_failed();
+    std::future::pending().await
 }
 
 /// 미래(future)들을 모두 같이 진행시키고, 다 끝나면 넣은 차례대로 결과를 돌려준다.
@@ -329,9 +379,7 @@ async fn join_in_order<F: std::future::Future + Unpin>(mut pending: Vec<F>) -> V
 impl Assets {
     /// 글꼴만 먼저 불러온다 (US-109: 로고는 글꼴만 있으면 그릴 수 있다). (글꼴, 파일 내용)
     pub async fn load_font() -> (Font, Vec<u8>) {
-        let font_bytes = load_file(FONT_PATH)
-            .await
-            .expect("한글 글꼴(Jua)을 불러오지 못했어요");
+        let Ok(font_bytes) = load_with_retry(FONT_PATH).await else { stop_with_load_failed().await };
         let font = load_ttf_font_from_bytes(&font_bytes).expect("한글 글꼴(Jua)을 읽지 못했어요");
         (font, font_bytes)
     }
@@ -352,6 +400,9 @@ impl Assets {
             .chain(DokkaebiArt::paths())
             .collect();
         let mut files = fetch_all(&paths).await;
+        if !required_all_here(&paths, &files) {
+            stop_with_load_failed().await;
+        }
         let dokkaebi_files = files.split_off(files.len() - DokkaebiFrame::ALL.len());
         let firework_files = files.split_off(2 + SKELETON_PATHS.len() + m6_paths.len() + english_names.len());
         let english_files = files.split_off(2 + SKELETON_PATHS.len() + m6_paths.len());
@@ -514,6 +565,52 @@ pub fn remove_paper_background(image: &mut Image) {
 
 #[cfg(test)]
 mod tests {
+    /// 기다림이 없는 미래를 한 번에 끝까지 돌린다.
+    fn run_now<T>(future: impl std::future::Future<Output = T>) -> T {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::pin::pin!(future).poll(&mut cx) {
+            std::task::Poll::Ready(value) => value,
+            std::task::Poll::Pending => panic!("기다리지 않고 끝나야 한다"),
+        }
+    }
+
+    /// `fails`번 실패한 뒤 성공하는 받기를 돌린다 → (받기를 부른 횟수, 쉰 시간들, 성공했나)
+    fn try_loading(fails: usize) -> (usize, Vec<f64>, bool) {
+        let (calls, waits) = (std::cell::Cell::new(0), std::cell::RefCell::new(Vec::new()));
+        let load = || {
+            calls.set(calls.get() + 1);
+            std::future::ready(calls.get() > fails)
+        };
+        let ok = run_now(retry(load, |ok| *ok, |s| std::future::ready(waits.borrow_mut().push(s))));
+        (calls.get(), waits.into_inner(), ok)
+    }
+
+    #[test]
+    fn a_failed_file_is_fetched_again_a_limited_number_of_times() {
+        let waits = LOAD_RETRY_WAITS_SECONDS;
+        assert_eq!(try_loading(0), (1, vec![], true), "잘 받으면 한 번만");
+        assert_eq!(try_loading(1), (2, waits[..1].to_vec(), true), "한 번 실패하면 쉬고 다시");
+        assert_eq!(try_loading(waits.len()), (waits.len() + 1, waits.to_vec(), true), "마지막에 성공해도 쓴다");
+        assert_eq!(try_loading(1000), (waits.len() + 1, waits.to_vec(), false), "계속 실패하면 횟수만큼만 하고 끝난다");
+    }
+
+    #[test]
+    fn missing_required_picture_is_noticed_but_optional_one_is_not() {
+        let png = || Ok(b"\x89PNG\r\n\x1a\nrest".to_vec());
+        let missing = || Err(macroquad::Error::UnknownError("없음"));
+        let paths = vec![ZOMBIE_PATH.to_string(), WEAPON_SWORD_PATH.to_string(), FireworkArt::paths()[0].clone()];
+        assert!(required_all_here(&paths, &[png(), png(), missing()]), "폭죽은 없어도 시작한다");
+        assert!(!required_all_here(&paths, &[png(), missing(), png()]), "칼이 없으면 안내");
+        assert!(!required_all_here(&paths, &[png(), Ok(b"<html>".to_vec()), png()]), "그림이 아닌 것이 와도 안내");
+    }
+
+    #[test]
+    fn every_picture_that_from_files_must_have_is_required() {
+        let count = |paths: Vec<String>| paths.iter().filter(|p| is_required(p)).count();
+        assert_eq!(count(M6Art::paths()), M6Art::paths().len() - AntennaArt::COUNT - GateArt::COUNT);
+        assert!([CHARACTER_SHEET_PATH, ZOMBIE_PATH].into_iter().chain(SKELETON_PATHS).all(is_required));
+    }
+
     #[test]
     fn join_in_order_starts_all_together_and_keeps_order() {
         use std::future::Future;

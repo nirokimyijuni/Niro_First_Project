@@ -8,6 +8,7 @@
 | music/shop_urban.ogg | OpenGameArt.org | https://opengameart.org/content/urban-shop | CC0 | MintoDog | 2026-11-21 | 상점 음악 (M7, 원본 2.7MB를 ogg 96kbps로 다시 인코딩) |
 | music/night_musicbox.ogg | OpenGameArt.org | https://opengameart.org/content/4-music-box-tracks | CC0 | Aureolus_Omicron | 2026-11-21 | 밤 음악과 동굴 음악 (N1, musicbox2_cute_tune, ogg 48kbps로 다시 인코딩) |
 | music/title_children_march.ogg | OpenGameArt.org | https://opengameart.org/content/childrens-march-theme | CC0 (페이지 License 칸 CC0 하나뿐, zip 안 readme.txt에도 CC0) | Cleyton Kauffman | 2026-11-21 | 타이틀 음악 "Children's March Theme" (원본 ogg 320kbps를 libvorbis 96kbps로 다시 만듦, 앞뒤 안 자름) |
+| music/monster_world.ogg | OpenGameArt.org | https://opengameart.org/content/spooky-tune | CC0 | tamesu | 2026-12-26 | 몬스터 세계 음악 "Spooky Tune" (원본 mp3 192kbps 150.4초를 박자에 맞춰 147.69초로 자르고, 잘린 끝 울림 1초를 맨 앞에 겹쳐 되풀이 이음매를 이음, 4.5dB 줄임, 꼬리표를 지우고 ogg 48kbps로 다시 인코딩) |
 | sfx/swing_fist.wav | kenney.nl (RPG Audio, 원본 cloth2.ogg) | https://kenney.nl/assets/rpg-audio | CC0 | Kenney | 2026-11-21 | S01 맨손 휘두르기 |
 | sfx/swing_blade.wav | kenney.nl (RPG Audio, 원본 knifeSlice.ogg) | https://kenney.nl/assets/rpg-audio | CC0 | Kenney | 2026-11-21 | S02 칼·도끼 휘두르기 |
 | sfx/toy_gun.wav | kenney.nl (Digital Audio, 원본 laser3.ogg) | https://kenney.nl/assets/digital-audio | CC0 | Kenney | 2026-11-21 | S03 주사기총 (앞 0.5초만 씀) |

@@ -1,5 +1,5 @@
 //! 웹페이지(web/index.html)와 주고받기.
-//! 브라우저에서는 index.html이 `loading_done`, `game_version_byte`, `best_days_load`, `best_days_save`,
+//! 브라우저에서는 index.html이 `loading_done`, `loading_failed`, `game_version_byte`, `best_days_load`, `best_days_save`,
 //! `best_score_load`, `best_score_save`, 그리고 설정 저장 함수들(맨 아래)을 넣어 준다.
 //! PC(네이티브)에서는 할 일이 없다.
 
@@ -14,6 +14,8 @@ use crate::logic::settings::{settings_from_text, settings_to_text};
 #[link(wasm_import_module = "env")]
 extern "C" {
     fn loading_done();
+    /// 치운 로딩 덮개를 다시 덮고 "불러오지 못했어요 / 다시 하기"를 보여 준다 (BUG-049).
+    fn loading_failed();
     /// 버전 글자(UTF-8)의 i번째 바이트. 끝을 지나거나 버전이 없으면 -1.
     fn game_version_byte(i: u32) -> i32;
     /// localStorage의 최고 기록. 없거나 못 읽으면 0.
@@ -85,6 +87,17 @@ pub fn hide_loading_screen() {
     unsafe {
         loading_done();
     }
+}
+
+/// 꼭 필요한 파일을 끝내 못 받았을 때 웹페이지의 "불러오지 못했어요 / 다시 하기" 안내를 띄운다 (BUG-049).
+/// PC(네이티브)는 그 안내가 없어서 글을 남기고 끝낸다.
+pub fn show_load_failed() {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        loading_failed();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    panic!("꼭 필요한 그림이나 글꼴을 불러오지 못했어요 (game/ 폴더에서 실행했나요?)");
 }
 
 /// 저장된 최고 기록 (버틴 날, US-044). PC(네이티브)는 저장하지 않아서 늘 0.

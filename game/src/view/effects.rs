@@ -6,6 +6,7 @@ use super::boxes::BoxView;
 use super::coin::CoinPops;
 use super::gate::GateView;
 use super::mission::MissionView;
+use super::monster_world::{Hello, WhiteOut};
 use super::hud::draw_pill;
 use super::items;
 use super::places::near_view;
@@ -15,16 +16,18 @@ use super::sprites::{fit_size, flip_weapon};
 use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
 use crate::config::{
-    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, ENDER_FRUIT_EATEN_TEXT, GATE_OPENED_TEXT, MISS_FOUND_TEXT, POISON_RANGE,
+    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, ENDER_FRUIT_EATEN_TEXT, GATE_OPENED_TEXT, MISS_FOUND_TEXT, MONSTER_WORLD_ARRIVED_TEXT, MONSTER_WORLD_RETURNED_TEXT, MONSTER_WORLD_ROOSTER_TEXT, MONSTER_WORLD_WORDS_SECONDS, POISON_RANGE,
     DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
 use crate::logic::combat::{attack_box, attack_box_with_range, CombatEvent};
+use crate::logic::monster_world::MonsterWorldEvent;
 use crate::logic::player::Facing;
 use crate::logic::practice::PracticeEvent;
 use crate::logic::weapon::{Weapon, WeaponEvent};
 use crate::logic::world::shortest_dx;
 use macroquad::prelude::*;
+use std::collections::VecDeque;
 use std::f32::consts::TAU;
 
 /// 효과가 보이는 시간 (초)
@@ -61,6 +64,9 @@ const MESSAGE_SIZE: f32 = 56.0;
 const MESSAGE_LINE_STEP: f32 = 1.12;
 /// 큰 글이 들어갈 화면 폭. 넘치면 두 줄로 나누고, 그래도 넘치면 줄인다 (BUG-031).
 const MESSAGE_MAX_WIDTH: f32 = 920.0;
+/// 두 줄인 "몬스터 세계에서 돌아왔어요" 글의 폭과 바라는 위 끝
+const WORLD_WORDS_WIDTH: f32 = 520.0;
+const WORLD_WORDS_TOP: f32 = 170.0;
 /// 머리 위 E 표시와의 틈
 const MESSAGE_GAP: f32 = 8.0;
 /// 큰 글 덩이 사이 틈, 정보판과의 틈
@@ -83,10 +89,12 @@ const CHEER_ABOVE: f32 = 48.0;
 const ZOMBIE_CALL_Y: f32 = 232.0;
 /// 도깨비 말풍선 꼬리 끝 y. 머리 위이면서 폰의 쉬는 조이스틱(위 끝 315)보다 위 (BUG-045),
 /// "얍얍 공격하라" 말풍선보다는 아래다.
-const DOKKAEBI_CALL_Y: f32 = 312.0;
+pub const DOKKAEBI_CALL_Y: f32 = 312.0;
 /// 도깨비가 말풍선 자리에서 가로로 이만큼 안에서 쓰러지면 말풍선을 치운다 (BUG-044).
 /// 말풍선과 "도깨비가 쓰러졌어요" 글이 겹칠 수 있는 거리(두 폭의 절반씩)이고, 말하는 동안 걷는 거리(약 80)보다 넉넉하다.
 const DOKKAEBI_CALL_CLEAR_DISTANCE: f32 = 260.0;
+/// 바로 앞에 뜬 "도깨비가 쓰러졌어요"에서 가로로 이만큼 안이면 글 없이 별만 보인다. 여럿이 한꺼번에 쓰러져도 글이 포개지지 않는다 (US-153).
+const DOKKAEBI_WORDS_GAP: f32 = 250.0;
 /// 휘두를 때 손에 보이는 칼·도끼 크기
 const SWING_WEAPON_SIZE: f32 = 46.0;
 /// 칼·도끼 그림은 끝이 45도 위를 향해 있다
@@ -170,6 +178,8 @@ struct Burst {
     kind: BurstKind,
     at: Vec2,
     age: f32,
+    /// 글도 함께 보일지. 바로 옆에 같은 글이 떠 있으면 false다.
+    words: bool,
 }
 
 #[derive(Default)]
@@ -182,6 +192,8 @@ pub struct Effects {
     swing_weapon: Option<Weapon>,
     /// 큰 문구와 나온 지 지난 시간
     message: Option<(&'static str, f32)>,
+    /// 지금 큰 문구가 끝나면 차례로 보일 문구와 보이는 초
+    next_messages: VecDeque<(&'static str, f32)>,
     /// 좀비가 나온 맵 x와 지난 시간. 칸이 하나라 새 좀비가 나오면 바뀌어서 말풍선이 겹치지 않는다.
     zombie_call: Option<(f32, f32)>,
     /// 도깨비가 나온 맵 x와 지난 시간 (첫 인사 말풍선). 좀비 말풍선과 같은 방식.
@@ -208,6 +220,10 @@ pub struct Effects {
     pub upgrade: super::upgrade::UpgradeView,
     /// 저승문이 나타나고 사라지는 진하기 (US-152, `view::gate`)
     pub gate: GateView,
+    /// 몬스터 세계를 오갈 때 하얀 화면 (US-153·157, `view::monster_world`)
+    pub white: WhiteOut,
+    /// 몬스터 세계에 도착한 뒤 도깨비 첫인사
+    pub hello: Hello,
 }
 
 impl Effects {
@@ -233,6 +249,53 @@ impl Effects {
     /// 화면 가운데에 큰 문구를 잠깐 보여 준다. 새 문구가 오면 바뀐다.
     pub fn show_message(&mut self, message: &'static str) {
         self.message = Some((message, 0.0));
+    }
+
+    /// 큰 문구를 하나씩 차례로 `seconds`초 동안 보여 준다.
+    fn show_messages_in_turn(&mut self, messages: &[&'static str], seconds: f32) {
+        self.message = None;
+        self.next_messages = messages.iter().map(|m| (*m, seconds)).collect();
+        self.show_next_message();
+    }
+
+    fn show_next_message(&mut self) {
+        // 보통보다 오래 보일 문구는 지난 시간을 그만큼 앞에서 시작한다
+        self.message = self.next_messages.pop_front().map(|(message, seconds)| (message, MESSAGE_SECONDS - seconds));
+    }
+
+    /// 몬스터 세계를 오간 글이 떠 있다. 그동안 머리 위 표시("캐기", "쿵!")는 쉰다: 글이 표시를 피해 내려가면 주인공과 폰 버튼에 겹친다.
+    pub fn world_words_up(&self) -> bool {
+        self.message.is_some_and(|(m, _)| [MONSTER_WORLD_ARRIVED_TEXT, MONSTER_WORLD_ROOSTER_TEXT, MONSTER_WORLD_RETURNED_TEXT].contains(&m))
+    }
+
+    /// 몬스터 세계를 오갔거나 도깨비를 모두 잡았다 (US-153·157). 7일째 아침에 클리어했으면(`cleared`) 클리어 글을 가리지 않게 글은 띄우지 않는다.
+    pub fn on_monster_world(&mut self, event: MonsterWorldEvent, cleared: bool) {
+        let texts = event.texts();
+        match event {
+            MonsterWorldEvent::AllDefeated { at } => {
+                self.burst(BurstKind::Found, at);
+                self.show_messages_in_turn(texts, MESSAGE_SECONDS);
+                return;
+            }
+            MonsterWorldEvent::Arrived { .. } => {
+                self.show_messages_in_turn(texts, MESSAGE_SECONDS);
+                self.hello.start_after(MESSAGE_SECONDS);
+            }
+            MonsterWorldEvent::Returned { .. } => {
+                self.hello.stop();
+                // 같은 프레임에 막 뜬 글("자동차에서 내렸어요" 등)은 버리지 않고 맨 뒤에 보여 준다. 전부터 떠 있던 글은 그만 보인다
+                let just_shown = self.message.filter(|(_, age)| *age == 0.0 && !cleared);
+                self.show_messages_in_turn(if cleared { &[] } else { texts }, MONSTER_WORLD_WORDS_SECONDS);
+                self.next_messages.extend(just_shown.map(|(message, _)| (message, MESSAGE_SECONDS)));
+            }
+        }
+        self.white.on_moved();
+        // 떠난 곳의 효과는 두고 온다. 말풍선은 화면 밖이면 가장자리로 당겨져서 새 곳에 보이게 된다
+        self.bursts.clear();
+        self.pops = CoinPops::default();
+        self.boxes = BoxView::default();
+        self.zombie_call = None;
+        self.dokkaebi_call = None;
     }
 
     /// 일반 시민마다 걷는지를 프레임마다 받아서, 멈추는 순간에 이번에 말을 할지 정한다.
@@ -297,7 +360,10 @@ impl Effects {
             CombatEvent::CitizenDefeated { at } => self.burst(BurstKind::Smoke, at),
             CombatEvent::DokkaebiDefeated { at } => {
                 self.dokkaebi_call = self.dokkaebi_call.filter(|(x, _)| shortest_dx(*x, at.x).abs() > DOKKAEBI_CALL_CLEAR_DISTANCE);
-                self.burst(BurstKind::DokkaebiDefeated, at);
+                self.hello.stop();
+                let is_near = |b: &Burst| b.kind == BurstKind::DokkaebiDefeated && b.words && shortest_dx(b.at.x, at.x).abs() < DOKKAEBI_WORDS_GAP;
+                let words = !self.bursts.iter().any(is_near);
+                self.bursts.push(Burst { kind: BurstKind::DokkaebiDefeated, at, age: 0.0, words });
             }
             CombatEvent::DokkaebiCoinsDropped { at, count } => self.pops.spawn_drop(at, count),
             CombatEvent::DokkaebiAppeared { at } => {
@@ -350,7 +416,7 @@ impl Effects {
     }
 
     fn burst(&mut self, kind: BurstKind, at: Vec2) {
-        self.bursts.push(Burst { kind, at, age: 0.0 });
+        self.bursts.push(Burst { kind, at, age: 0.0, words: true });
     }
 
     /// 진짜 흐른 시간 `dt`만큼 진행하고, 끝난 효과는 지운다.
@@ -360,6 +426,7 @@ impl Effects {
         self.mission.update(dt);
         self.upgrade.update(dt);
         self.gate.update(dt);
+        self.hello.update(dt);
         self.hurt = self.hurt.map(|(amount, age)| (amount, age + dt)).filter(|(_, age)| *age < HURT_SHRINK_SECONDS);
         for burst in &mut self.bursts {
             burst.age += dt;
@@ -369,6 +436,9 @@ impl Effects {
         self.heart_sparkle_age = self.heart_sparkle_age.map(|age| age + dt).filter(|age| *age < HEART_SPARKLE_SECONDS);
         self.level_up_age = self.level_up_age.map(|age| age + dt).filter(|age| *age < LEVEL_UP_SECONDS);
         self.message = self.message.map(|(message, age)| (message, age + dt)).filter(|(_, age)| *age < MESSAGE_SECONDS);
+        if self.message.is_none() {
+            self.show_next_message();
+        }
         self.zombie_call = self.zombie_call.map(|(x, age)| (x, age + dt)).filter(|(_, age)| *age < ZOMBIE_CALL_SECONDS);
         self.dokkaebi_call = self.dokkaebi_call.map(|(x, age)| (x, age + dt)).filter(|(_, age)| *age < DOKKAEBI_CALL_SECONDS);
         if let Some((_, age)) = self.slam.as_mut() {
@@ -482,7 +552,7 @@ impl Effects {
                 }
                 BurstKind::DokkaebiDefeated => {
                     let words = dokkaebi_words_rect(text, burst.at.x - camera_left, burst.at.y);
-                    draw_burst(text, burst, !keep_words_off.iter().any(|r| r.overlaps(&words)));
+                    draw_burst(text, burst, burst.words && !keep_words_off.iter().any(|r| r.overlaps(&words)));
                 }
                 BurstKind::ClubSwing => draw_club_swing(burst),
                 BurstKind::Popped | BurstKind::Found => draw_burst(text, burst, true),
@@ -513,7 +583,10 @@ impl Effects {
     fn big_blocks(&self, text: &TextPainter) -> (Vec<BigBlock>, Vec<&'static str>, f32) {
         let message_lines = self.message.map(|(m, _)| message_lines(m)).unwrap_or_default();
         let message_fit = message_lines.iter().map(|l| text.width(l, MESSAGE_SIZE)).fold(0.0, f32::max);
-        let message_size = MESSAGE_SIZE * (MESSAGE_MAX_WIDTH / message_fit.max(1.0)).min(1.0);
+        // 돌아온 글은 두 줄이라 조금 작게 위쪽에 놓는다: 늘 자리면 폰에서 끝 글자가 "바꾸기" 버튼에 가린다
+        let two_world_lines = self.world_words_up() && message_lines.len() > 1;
+        let (max_width, want_top) = if two_world_lines { (WORLD_WORDS_WIDTH, WORLD_WORDS_TOP) } else { (MESSAGE_MAX_WIDTH, MESSAGE_Y - MESSAGE_SIZE * TEXT_ABOVE) };
+        let message_size = MESSAGE_SIZE * (max_width / message_fit.max(1.0)).min(1.0);
         let mut blocks = Vec::new();
         if self.level_up_age.is_some() {
             blocks.push(BigBlock { want_top: LEVEL_UP_Y - LEVEL_UP_SIZE * TEXT_ABOVE, height: line_height(LEVEL_UP_SIZE), width: text.width("레벨 업!", LEVEL_UP_SIZE) });
@@ -523,7 +596,7 @@ impl Effects {
         }
         if self.message.is_some() {
             blocks.push(BigBlock {
-                want_top: MESSAGE_Y - MESSAGE_SIZE * TEXT_ABOVE,
+                want_top,
                 height: message_height(message_size, message_lines.len()),
                 width: message_fit * message_size / MESSAGE_SIZE,
             });
@@ -878,6 +951,78 @@ fn draw_burst(text: &TextPainter, burst: &Burst, words: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coming_back_shows_two_messages_one_after_the_other() {
+        let at = vec2(300.0, 400.0);
+        let event = MonsterWorldEvent::Returned { at };
+        let mut e = Effects::new();
+        e.on_combat(CombatEvent::DokkaebiAppeared { at: vec2(20_400.0, 400.0) });
+        e.on_monster_world(event, false);
+        assert!(e.bursts.is_empty() && e.dokkaebi_call.is_none(), "몬스터 세계의 효과는 따라오지 않는다");
+        assert_eq!(e.white.alpha(), 1.0);
+        assert!(e.world_words_up());
+        let mut seen: Vec<(&str, u32)> = Vec::new();
+        for _ in 0..600 {
+            if let Some(m) = e.message() {
+                match seen.last_mut().filter(|(last, _)| *last == m) {
+                    Some((_, frames)) => *frames += 1,
+                    None => seen.push((m, 1)),
+                }
+            }
+            e.update(1.0 / 60.0);
+        }
+        assert_eq!(seen.iter().map(|s| s.0).collect::<Vec<_>>(), event.texts(), "꼬끼오가 먼저, 하나씩");
+        assert!(!e.world_words_up(), "글이 끝나면 머리 위 표시가 돌아온다");
+        assert!(seen.iter().all(|s| s.1 >= 180), "하나에 3초 넘게: {seen:?}");
+
+        let mut cleared = Effects::new();
+        cleared.on_monster_world(event, true);
+        assert_eq!(cleared.message(), None, "7일째 아침은 클리어 화면이 말한다");
+        assert_eq!(cleared.white.alpha(), 1.0);
+    }
+
+    #[test]
+    fn losing_the_car_is_told_after_the_coming_back_words() {
+        let event = MonsterWorldEvent::Returned { at: vec2(300.0, 400.0) };
+        let mut e = Effects::new();
+        e.show_message(MONSTER_WORLD_ARRIVED_TEXT);
+        e.update(1.0 / 60.0);
+        e.on_item_event(ItemEvent::CarOff);
+        e.on_monster_world(event, false);
+        let mut seen: Vec<&str> = Vec::new();
+        for _ in 0..600 {
+            seen.extend(e.message());
+            e.update(1.0 / 60.0);
+        }
+        seen.dedup();
+        assert_eq!(seen, [event.texts(), &[CAR_OFF_TEXT]].concat());
+    }
+
+    #[test]
+    fn arriving_says_so_and_then_a_dokkaebi_says_hello() {
+        let mut e = Effects::new();
+        let event = MonsterWorldEvent::Arrived { at: vec2(20_480.0, 400.0) };
+        e.on_monster_world(event, false);
+        let mut hello_seen = false;
+        for _ in 0..400 {
+            assert!(e.message().is_none() || e.hello.alpha().is_none(), "큰 글과 말풍선은 같이 안 뜬다");
+            hello_seen |= e.hello.alpha().is_some();
+            e.update(1.0 / 60.0);
+        }
+        assert!(hello_seen && e.hello.alpha().is_none());
+    }
+
+    #[test]
+    fn dokkaebis_falling_together_do_not_pile_up_their_words() {
+        let mut e = Effects::new();
+        for i in 0..8 {
+            e.on_combat(CombatEvent::DokkaebiDefeated { at: vec2(20_100.0 + 61.0 * i as f32, 400.0) });
+        }
+        let xs: Vec<f32> = e.bursts.iter().filter(|b| b.words).map(|b| b.at.x).collect();
+        assert_eq!(e.bursts.len(), 8, "별은 모두 보인다");
+        assert!(!xs.is_empty() && xs.windows(2).all(|w| w[1] - w[0] >= DOKKAEBI_WORDS_GAP), "{xs:?}");
+    }
 
     #[test]
     fn practice_monster_events_show_gentle_effects_and_end() {

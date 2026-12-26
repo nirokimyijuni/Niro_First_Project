@@ -123,6 +123,11 @@ impl PlayerHealth {
         self.hp = self.hp.saturating_sub(amount);
     }
 
+    /// `seconds`초 동안 다치지 않는다. 더 길게 남은 무적 시간은 줄지 않는다.
+    pub fn stay_safe_for(&mut self, seconds: f32) {
+        self.invincible_seconds_left = self.invincible_seconds_left.max(seconds);
+    }
+
     /// `amount`만큼 맞는다. `can_be_hit`일 때만 부른다.
     fn take_hit(&mut self, amount: u32) {
         self.hp = self.hp.saturating_sub(amount);
@@ -306,6 +311,32 @@ impl Combat {
         events
     }
 
+    /// 몬스터 세계에 들어왔다 (US-153): `centers` 자리마다 도깨비가 하나씩 서 있다. 전에 있던 도깨비는 없어진다.
+    pub fn meet_dokkaebis(&mut self, centers: &[f32], ground_y: f32) {
+        let day = self.day_number;
+        self.dokkaebis.list = centers.iter().map(|x| Dokkaebi::new_on_day(day, x - DOKKAEBI_WIDTH / 2.0, ground_y)).collect();
+        // 몬스터 세계는 밤에만 있다. 돌아온 아침에 `update`가 체력 채우기와 밤 몬스터 치우기를 한다.
+        self.was_night = true;
+    }
+
+    /// 몬스터 세계에서의 한 프레임: 도깨비만 움직인다. 원래 맵의 좀비·스켈레톤과 나오는 차례는 그대로 멈춰 있다.
+    pub fn update_only_dokkaebis(&mut self, dt: f32, player_rect: Rect, ground: &World) -> Vec<CombatEvent> {
+        let mut events = Vec::new();
+        let mut time_left = dt.max(0.0);
+        // `update`와 같은 횟수 제한이다.
+        for _ in 0..COMBAT_STEP_LIMIT {
+            if time_left <= 0.0 || self.health.is_down() {
+                break;
+            }
+            let step = time_left.min(PHYSICS_STEP_SECONDS);
+            self.health.invincible_seconds_left = (self.health.invincible_seconds_left - step).max(0.0);
+            self.hurt_poisoned_dokkaebis(step, &mut events);
+            self.step_dokkaebis(step, player_rect, ground, &mut events);
+            time_left -= step;
+        }
+        events
+    }
+
     /// 임시-3: 뒤에 남은 몬스터가 마릿수를 채우지 않게 조용히 치운다. 경험치는 없다.
     fn forget_far_monsters(&mut self, player_x: f32) {
         self.zombies.list.retain(|z| shortest_dx(player_x, z.rect().center().x).abs() <= FORGET_DISTANCE);
@@ -448,6 +479,12 @@ impl Combat {
             }
             skeleton.hp > 0
         });
+        self.gain_experience(defeated, events);
+        self.hurt_poisoned_dokkaebis(step, events);
+    }
+
+    fn hurt_poisoned_dokkaebis(&mut self, step: f32, events: &mut Vec<CombatEvent>) {
+        let mut defeated = 0;
         self.dokkaebis.list.retain_mut(|dokkaebi| {
             if !dokkaebi.poison.tick(step) {
                 return true;
@@ -515,7 +552,7 @@ impl Combat {
             .chain(self.dokkaebis.list.iter().map(|d| d.rect()))
     }
 
-    /// 도깨비 하나를 땅 위 가운데가 `center_x`인 곳에 불러낸다 (몬스터 세계 US-153, `?qa`). 밤 몬스터 규칙은 이걸 부르지 않는다.
+    /// 도깨비 하나를 땅 위 가운데가 `center_x`인 곳에 불러낸다 (`?qa`). 몬스터 세계는 `meet_dokkaebis`가 한꺼번에 부른다. 밤 몬스터 규칙은 이걸 부르지 않는다.
     /// 쓰러졌거나 이미 `DOKKAEBI_MAX_ON_SCREEN`마리 있으면 None. 일반 몬스터 마릿수에는 들지 않는다.
     pub fn spawn_dokkaebi(&mut self, center_x: f32, ground_y: f32) -> Option<CombatEvent> {
         if self.health.is_down() || self.dokkaebis.list.len() >= DOKKAEBI_MAX_ON_SCREEN {

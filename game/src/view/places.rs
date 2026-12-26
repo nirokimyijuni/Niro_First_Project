@@ -217,7 +217,7 @@ fn place_color(table: &[Color; 4], x: f32) -> Color {
 }
 
 /// `center`에서 `height`, `half_width` 밖에서 0인 산 모양. `slope`가 크면 옆구리가 오목하다.
-fn peak(x: f32, center: f32, half_width: f32, height: f32, slope: f32) -> f32 {
+pub(super) fn hump(x: f32, center: f32, half_width: f32, height: f32, slope: f32) -> f32 {
     height * (1.0 - (x - center).abs() / half_width).max(0.0).powf(slope)
 }
 
@@ -225,8 +225,8 @@ fn peak(x: f32, center: f32, half_width: f32, height: f32, slope: f32) -> f32 {
 fn far_height(x: f32) -> f32 {
     let x = ring_x(x);
     let hills = ramp(x, LAND_START, LAND_FULL) * (1.0 - ramp(x, FAR_FADE_FROM, MAP_WIDTH)) * (FAR_HILL_HEIGHT + (x * 0.011).sin() * 12.0 + (x * 0.027 + 1.0).sin() * 7.0);
-    let volcano = peak(x, VOLCANO_X, VOLCANO_HALF_WIDTH, VOLCANO_HEIGHT, VOLCANO_SLOPE).min(VOLCANO_RIM);
-    MOUNTAINS.iter().map(|&(c, h, w)| peak(x, c, w, h, MOUNTAIN_SLOPE)).fold(hills.max(volcano), f32::max)
+    let volcano = hump(x, VOLCANO_X, VOLCANO_HALF_WIDTH, VOLCANO_HEIGHT, VOLCANO_SLOPE).min(VOLCANO_RIM);
+    MOUNTAINS.iter().map(|&(c, h, w)| hump(x, c, w, h, MOUNTAIN_SLOPE)).fold(hills.max(volcano), f32::max)
 }
 
 /// 앞 언덕 높이
@@ -251,7 +251,7 @@ pub fn sea_visible(camera_x: f32) -> bool {
 }
 
 /// 화면 폭만큼 세로 띠를 잇는다. 윗선·아랫선과 그 색을 맵 x로 받는다.
-fn draw_strip(camera_x: f32, top: impl Fn(f32) -> f32, bottom: impl Fn(f32) -> f32, top_color: impl Fn(f32) -> Color, bottom_color: impl Fn(f32) -> Color) {
+pub(super) fn draw_strip(camera_x: f32, top: impl Fn(f32) -> f32, bottom: impl Fn(f32) -> f32, top_color: impl Fn(f32) -> Color, bottom_color: impl Fn(f32) -> Color) {
     let first = (camera_x / STRIP_STEP).floor() * STRIP_STEP;
     let columns = (VIRTUAL_WIDTH / STRIP_STEP) as u16 + 2;
     let mut vertices = Vec::with_capacity(columns as usize * 2 + 2);

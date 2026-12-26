@@ -19,6 +19,7 @@ pub mod logo;
 pub mod input;
 pub mod math;
 pub mod mission;
+pub mod monster_world;
 pub mod pause;
 pub mod places;
 pub mod puzzle;

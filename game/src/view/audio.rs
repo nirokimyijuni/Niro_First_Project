@@ -199,6 +199,8 @@ pub struct Audio {
     bank: Bank,
     report: Report,
     loader: Option<Coroutine>,
+    /// 몬스터 세계 음악 받기 (갈 수 있게 됐을 때 따로 받는다)
+    monster_world_loader: Option<Coroutine>,
     fader: MusicFader,
     /// 지금 재생 중인 곡과 마지막으로 넘긴 크기
     playing: HashMap<String, f32>,
@@ -211,6 +213,7 @@ impl Audio {
             bank: Arc::new(Mutex::new(HashMap::new())),
             report: Arc::new(Mutex::new(LoadReport::default())),
             loader: None,
+            monster_world_loader: None,
             fader: MusicFader::new(),
             playing: HashMap::new(),
             logged_finish: false,
@@ -223,9 +226,17 @@ impl Audio {
         if self.loader.is_some() {
             return;
         }
-        let paths: Vec<String> = loading_order().into_iter().filter_map(|item| item.asset_path()).collect();
+        let paths = first_paths();
         let (bank, report) = (self.bank.clone(), self.report.clone());
         self.loader = Some(start_coroutine(load_all(paths, bank, report)));
+    }
+
+    /// 몬스터 세계 음악을 받는다. 두 번째부터는 아무 일도 안 한다. 늦게 받아지면 `MusicFader`가 그때 시작한다.
+    pub fn load_monster_world_music(&mut self) {
+        if self.monster_world_loader.is_none() {
+            let load = load_all(vec![Track::MonsterWorld.asset_path()], self.bank.clone(), Report::default());
+            self.monster_world_loader = Some(start_coroutine(load));
+        }
     }
 
     /// 효과음 하나 재생 (`volume` 0~1). 안 받아졌거나 크기가 0이면 아무 일 없다.
@@ -338,6 +349,12 @@ impl LogoVoice {
     }
 }
 
+/// "눌러서 시작" 뒤에 받는 파일: 몬스터 세계 음악(약 700KB)만 빼고 모두.
+fn first_paths() -> Vec<String> {
+    let later = Track::MonsterWorld.asset_path();
+    loading_order().into_iter().filter_map(|item| item.asset_path()).filter(|path| *path != later).collect()
+}
+
 /// 제자리에서 한 번 훑어 보는 빈 깨우미 (macroquad는 프레임마다 직접 다시 부른다).
 fn poll_once<F: Future>(fut: &mut std::pin::Pin<Box<F>>) -> Poll<F::Output> {
     let mut cx = Context::from_waker(Waker::noop());
@@ -389,6 +406,13 @@ mod tests {
 
     fn level_of(step: &FadeStep, path: &str) -> Option<f32> {
         step.levels.iter().find(|(p, _)| p == path).map(|(_, l)| *l)
+    }
+
+    #[test]
+    fn only_the_monster_world_music_waits_until_it_is_needed() {
+        let first = first_paths();
+        assert!(!first.contains(&Track::MonsterWorld.asset_path()));
+        assert_eq!(first.len() + 1, loading_order().len());
     }
 
     #[test]

@@ -14,6 +14,7 @@ use super::gate::{CantOpenGate, Gate};
 use super::gathering::{Gathering, Material, Mineable};
 use super::math::{MathQuiz, MathResult};
 use super::miss::Miss;
+use super::monster_world::{dokkaebi_spots, free_spot_to_return, MonsterWorld, MonsterWorldEvent};
 use super::mission::{Mission, MissionEvent, MissionKind, Missions};
 use super::player::{Facing, Player, PlayerInput};
 use super::practice::{practice_spawn_x, PracticeEvent, PracticeMonster};
@@ -24,7 +25,8 @@ use super::weapon::{Weapon, WeaponEvent, Weapons};
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
     ANTENNA_BUTTON_TEXT, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
-    DOKKAEBI_COIN_DROP, DOKKAEBI_QA_SPAWN_DISTANCE, GATE_FIRST_DAY,
+    DOKKAEBI_COIN_DROP, DOKKAEBI_QA_SPAWN_DISTANCE, GATE_ENTER_BUTTON_TEXT, GATE_FIRST_DAY,
+    MONSTER_WORLD_ARRIVAL_X, MONSTER_WORLD_QA_SECONDS_BEFORE_MORNING, MONSTER_WORLD_RETURN_SAFE_SECONDS,
     CAVE_AWAY_Y, CAVE_ENTER_BUTTON_TEXT, CAVE_ENTRANCE_X, CAVE_EXIT_BUTTON_TEXT, CAVE_NAME, CAVE_OPEN_AT_NIGHT, CRAFTING_PAUSES_GAME,
     DAYS_TO_CLEAR, MATH_ITEMS_PER_QUESTION, MINE_BUTTON_TEXT, MINE_REACH, PLAYER_HEIGHT, PLAYER_SPAWN_X,
     PLAYER_WIDTH, GUN_REACH_MAX_FROM_FRONT, SCORE_PER_COIN, SCORE_PER_LEVEL_UP, SCORE_PER_MONSTER, WORKBENCH_BUTTON_TEXT, HEALTH_POTION_HEAL,
@@ -141,6 +143,8 @@ pub enum Usable {
     HouseDoor,
     /// 놓여 있는 안테나 (US-151). 자리는 `Game::antenna_here`.
     Antenna,
+    /// 열린 저승문의 입구 (US-153). 자리는 `Game::gate_here`의 `Gate::door`.
+    Gate,
 }
 
 impl Usable {
@@ -153,6 +157,7 @@ impl Usable {
             Usable::Workbench => WORKBENCH_BUTTON_TEXT,
             Usable::HouseDoor => HOUSE_DOOR_BUTTON_TEXT,
             Usable::Antenna => ANTENNA_BUTTON_TEXT,
+            Usable::Gate => GATE_ENTER_BUTTON_TEXT,
         }
     }
 }
@@ -208,6 +213,9 @@ pub struct Game {
     antenna_is_on: bool,
     /// 열린 저승문 (US-152). 화면과 규칙은 `gate_here`로 본다.
     gate: Option<Gate>,
+    /// 주인공이 몬스터 세계에 있으면 Some (US-153). 이때 `player`는 `monster_world.ground` 좌표이고 원래 맵은 멈춰 있다. `in_cave`와 함께일 수 없다.
+    monster_world: Option<MonsterWorld>,
+    monster_world_events: Vec<MonsterWorldEvent>,
 }
 
 impl Game {
@@ -239,6 +247,8 @@ impl Game {
             antenna: world.is_long_map().then(|| Antenna::on_new_map(&world, &cave_world, seed)),
             antenna_is_on: ANTENNA_IN_NORMAL_PLAY,
             gate: None,
+            monster_world: None,
+            monster_world_events: Vec::new(),
             gathering: Gathering::on_world(&world, &cave_world, seed),
             crafting: Crafting::default(),
             in_cave: false,
@@ -299,11 +309,17 @@ impl Game {
 
         self.player.walk_speed = self.walk_speed();
         let (x_before, was_on_ground, was_in_cave) = (self.player.pos.x, self.player.on_ground, self.in_cave);
-        self.player.update(input, dt, if self.in_cave { &self.cave_world } else { &self.world });
+        let ground = match &self.monster_world {
+            Some(monster_world) => &monster_world.ground,
+            None if self.in_cave => &self.cave_world,
+            None => &self.world,
+        };
+        self.player.update(input, dt, ground);
         // 튜토리얼이 보는 값: 걸은 거리와 점프 시작 (US-119)
         let walked = if was_in_cave == self.in_cave { shortest_dx(x_before, self.player.pos.x).abs() } else { 0.0 };
         let jumped = input.jump_pressed && was_on_ground && !self.player.on_ground;
 
+        let mut morning_came = false;
         for clock_event in self.clock.update(world_dt) {
             let happened = match clock_event {
                 ClockEvent::NightStarted => {
@@ -329,12 +345,18 @@ impl Game {
                     }
                     // 부서진 상자는 06:00에 돌아오고, 금 간 상자는 새것이 된다 (임시-67).
                     self.boxes.morning_came();
+                    morning_came = true;
                     GameEvent::DayStarted { day_number }
                 }
             };
             events.push(happened);
         }
 
+        // 아침이 오면 저절로 돌아온다 (US-157). 싸움(update_combat)보다 먼저라서 체력 채우기와 7일째 클리어는 원래 맵에서 평소처럼 한 번 일어난다.
+        // `?qa`가 시계만 넘겨도 낮에는 남아 있지 않는다.
+        if self.is_in_monster_world() && (morning_came || !self.clock.is_night()) {
+            self.return_from_monster_world();
+        }
         self.close_gate_after_its_night();
 
         // 갑옷 시간은 게임 속 시간이다: 빨리감기 배수만큼 빨리 준다 (임시-26).
@@ -349,11 +371,13 @@ impl Game {
             self.gather_events.push(GatherEvent::PushedOutOfCave);
         }
 
-        let picked = self.coins.update(world_dt, self.body_on_map());
-        if picked > 0 {
-            self.wallet.add(picked);
-            events.push(GameEvent::CoinsPicked { count: picked });
-            self.count_for_mission(MissionKind::Coins, picked);
+        if !self.is_in_monster_world() {
+            let picked = self.coins.update(world_dt, self.body_on_map());
+            if picked > 0 {
+                self.wallet.add(picked);
+                events.push(GameEvent::CoinsPicked { count: picked });
+                self.count_for_mission(MissionKind::Coins, picked);
+            }
         }
 
         let monsters_before = self.combat.monsters_given_experience;
@@ -363,7 +387,9 @@ impl Game {
         self.count_for_mission(MissionKind::Monsters, monsters);
         let miss_found = events[events_before..].iter().filter(|e| matches!(e, GameEvent::MissFound { .. })).count();
         self.count_for_mission(MissionKind::FindMiss, miss_found as u32);
-        self.update_boxes(dt);
+        if !self.is_in_monster_world() {
+            self.update_boxes(dt);
+        }
         let mined_before = self.count_mined_events();
         self.update_gathering(dt, &mut events);
         let mined = self.count_mined_events() > mined_before;
@@ -393,8 +419,9 @@ impl Game {
 
     /// 미션 `kind`를 `amount`만큼 했다 (임시-52). N이 되는 순간 성공하고 코인 `MISSION_REWARD_COINS`를 준다.
     /// 지갑은 `COIN_MAX`에서 멈추지만 점수의 "획득한 동전 수"에는 다 센다 (D103).
+    /// 몬스터 세계에 있는 동안 미션은 멈춰 있어서 세지 않는다 (임시-222).
     fn count_for_mission(&mut self, kind: MissionKind, amount: u32) {
-        if self.is_over() || !self.missions.add(kind, amount) {
+        if self.is_in_monster_world() || self.is_over() || !self.missions.add(kind, amount) {
             return;
         }
         self.wallet.add(MISSION_REWARD_COINS);
@@ -431,13 +458,16 @@ impl Game {
     }
 
     /// 06:00: 밤 미션을 끝낸다. 체력 지키기는 체력이 다시 차기 전의 체력으로 본다.
-    /// 실패하면 체력이 준다. 7일째 클리어 아침에는 줄이지 않는다 (니로 임시). 성공하면 코인을 준다.
+    /// 실패하면 체력이 준다. 몬스터 세계에 있으면 못 끝낸 미션은 벌 없이 조용히 끝난다 (부모님 결정 2026-12-26). 7일째 클리어 아침에는 줄이지 않는다 (니로 임시). 성공하면 코인을 준다.
     /// 그다음 쓰러지지 않았고 클리어 아침이 아니면 새 낮 미션을 낸다.
     fn end_night_mission_and_start_day(&mut self, day_number: u32, events: &mut Vec<GameEvent>) {
         if self.is_over() {
             return;
         }
         let clear_morning = day_number.saturating_sub(1) >= DAYS_TO_CLEAR;
+        if self.is_in_monster_world() {
+            self.missions.forget_unfinished_night_mission(self.combat.health.hp());
+        }
         match self.missions.end_night_mission(self.combat.health.hp()) {
             Some(true) => {
                 self.wallet.add(MISSION_REWARD_COINS);
@@ -465,7 +495,7 @@ impl Game {
 
     /// 밤에 잠깐 퀴즈가 닫혀 있으면 그 밤의 밤 미션을 낸다 (임시-49). 같은 밤에 두 번 내지 않는다.
     fn give_night_mission_after_quiz(&mut self) {
-        if self.is_over() || !self.clock.is_night() || self.math.is_open() || self.is_waiting_to_open_quiz() {
+        if self.is_over() || !self.clock.is_night() || self.math.is_open() || self.is_waiting_to_open_quiz() || self.is_in_monster_world() {
             return;
         }
         self.missions.give_night_mission(self.clock.day_number());
@@ -496,6 +526,10 @@ impl Game {
             if self.math.is_open() {
                 return;
             }
+        }
+        if self.is_in_monster_world() {
+            self.fight_in_monster_world(input, dt, events);
+            return;
         }
         let player_rect = self.body_on_map();
         if input.attack_pressed {
@@ -602,7 +636,7 @@ impl Game {
     }
 
     /// 카메라 왼쪽 끝 x. 로건은 그릴 때 월드 x에서 이 값을 뺀다.
-    /// 동굴 안이면 동굴 화면이라 늘 0이다.
+    /// 동굴 안이면 동굴 화면이라 늘 0이다. 몬스터 세계에서는 `MONSTER_WORLD_LEFT` 근처의 큰 값이다.
     pub fn camera_left(&self) -> f32 {
         self.here().camera_left(self.player.rect().center().x)
     }
@@ -612,12 +646,14 @@ impl Game {
         if self.in_cave {
             return CAVE_NAME;
         }
-        self.world.place_name_at(self.player.rect().center().x)
+        self.here().place_name_at(self.player.rect().center().x)
     }
 
-    /// 주인공이 지금 걷는 곳: 동굴 안이면 `cave_world`, 아니면 `world`.
+    /// 주인공이 지금 걷는 곳: 몬스터 세계면 그 땅, 동굴 안이면 `cave_world`, 아니면 `world`.
     pub fn here(&self) -> &World {
-        if self.in_cave {
+        if let Some(monster_world) = &self.monster_world {
+            &monster_world.ground
+        } else if self.in_cave {
             &self.cave_world
         } else {
             &self.world
@@ -700,17 +736,19 @@ impl Game {
     /// 여기서 쿵을 할 수 있으면 그 힘 (임시-42): 긴 맵 해변 모래밭(몸 가운데 x가 `SLAM_BEACH_LEFT`~`SLAM_BEACH_RIGHT`)이고,
     /// 엔더열매 힘이나 다이아래더라이트 곡괭이가 있고, E 키로 쓸 다른 것(`usable_in_reach`)이 닿지 않을 때.
     /// 둘 다 있으면 엔더열매가 먼저다. 폰 쿵 버튼(`SLAM_BUTTON_TEXT`)과 머리 위 E는 Some일 때만 보인다.
-    /// 쿵은 E 키나 캐기 버튼(`mine_held`)을 새로 누르면 일어난다.
+    /// 쿵은 E 키나 캐기 버튼(`mine_held`)을 새로 누르면 일어난다. 몬스터 세계에서는 어디서나 된다 (US-153).
     pub fn slam_power_here(&self) -> Option<SlamPower> {
         if self.is_over() || self.math.is_open() || self.crafting.is_open() || self.shop.is_open() || self.in_cave {
             return None;
         }
-        if !self.world.is_long_map() || self.usable_in_reach().is_some() {
-            return None;
-        }
-        let x = self.player.rect().center().x.rem_euclid(self.world.width);
-        if !(SLAM_BEACH_LEFT..=SLAM_BEACH_RIGHT).contains(&x) {
-            return None;
+        if !self.is_in_monster_world() {
+            if !self.world.is_long_map() || self.usable_in_reach().is_some() {
+                return None;
+            }
+            let x = self.player.rect().center().x.rem_euclid(self.world.width);
+            if !(SLAM_BEACH_LEFT..=SLAM_BEACH_RIGHT).contains(&x) {
+                return None;
+            }
         }
         let bag = &self.gathering.bag;
         if bag.has_ender_power {
@@ -917,7 +955,7 @@ impl Game {
     /// 거리가 같으면 바라보는 쪽을 먼저 쓴다.
     /// 판이 끝났거나 수학 문제·제작대가 열려 있으면 None이다. 폰 버튼은 Some일 때만 보인다 (글은 `button_text`).
     pub fn usable_in_reach(&self) -> Option<Usable> {
-        if self.is_over() || self.math.is_open() || self.crafting.is_open() || self.shop.is_open() {
+        if self.is_over() || self.math.is_open() || self.crafting.is_open() || self.shop.is_open() || self.is_in_monster_world() {
             return None;
         }
         let ready = |list: &[Mineable]| -> Vec<(usize, Rect)> {
@@ -932,6 +970,7 @@ impl Game {
             spots.extend(self.world.workbench().map(|rect| (Usable::Workbench, rect)));
             spots.extend(self.world.house_door().map(|rect| (Usable::HouseDoor, rect)));
             spots.extend(ready(&self.gathering.trees).into_iter().map(|(i, rect)| (Usable::Tree(i), rect)));
+            spots.extend(self.gate_here().map(|gate| (Usable::Gate, gate.door())));
         }
         spots.extend(self.antenna_here().map(|rect| (Usable::Antenna, rect)));
         let body = self.player.rect();
@@ -956,9 +995,9 @@ impl Game {
         CAVE_OPEN_AT_NIGHT || !self.clock.is_night()
     }
 
-    /// 맵의 코인·미스·시민·몬스터가 보는 주인공 몸. 동굴에 있으면 입구 위 먼 하늘이라 아무것도 닿지 않는다.
+    /// 맵의 코인·미스·시민·몬스터가 보는 주인공 몸. 동굴이나 몬스터 세계에 있으면 먼 하늘이라 아무것도 닿지 않는다.
     fn body_on_map(&self) -> Rect {
-        if self.in_cave {
+        if self.in_cave || self.is_in_monster_world() {
             Rect::new(CAVE_ENTRANCE_X, CAVE_AWAY_Y, PLAYER_WIDTH, PLAYER_HEIGHT)
         } else {
             self.player.rect()
@@ -990,6 +1029,7 @@ impl Game {
                 self.shop_events.push(ShopEvent::Opened);
             }
             Usable::Antenna => self.pick_antenna(),
+            Usable::Gate => self.enter_monster_world(),
         }
     }
 
@@ -1015,7 +1055,9 @@ impl Game {
     /// 시작은 "새로" 눌렀을 때뿐이라 꾹 누르고 있으면 다음 것을 캐지 않는다.
     /// 캐기와 곡괭이는 수학 문제 "아이템"으로 세지 않는다 (임시-37).
     fn update_gathering(&mut self, dt: f32, happened: &mut Vec<GameEvent>) {
-        self.gathering.grow_back(dt);
+        if !self.is_in_monster_world() {
+            self.gathering.grow_back(dt);
+        }
         let newly_pressed = self.mine_held && !self.mine_was_held;
         self.mine_was_held = self.mine_held;
 
@@ -1330,15 +1372,17 @@ impl Game {
         self.count_for_mission(MissionKind::Coins, coins);
     }
 
-    /// 도깨비를 플레이어 앞 `DOKKAEBI_QA_SPAWN_DISTANCE` 떨어진 땅에 불러낸다 (`?qa` 전용, 몬스터 세계 US-153이 생기기 전).
-    /// 일반 플레이는 부르지 않으므로 도깨비가 나오지 않는다. 동굴 안이거나 판이 끝났거나 이미 가득이면 None이다.
+    /// 도깨비를 플레이어 앞 `DOKKAEBI_QA_SPAWN_DISTANCE` 떨어진 땅에 불러낸다 (`?qa` 전용).
+    /// 일반 플레이는 부르지 않으므로 도깨비가 나오지 않는다. 그 자리에 도깨비가 있으면 더 먼 빈자리에 선다 (BUG-043).
+    /// 동굴이나 몬스터 세계에 있거나 판이 끝났거나 이미 가득이면 None이다.
     pub fn spawn_dokkaebi_near_player(&mut self) -> Option<CombatEvent> {
-        if self.in_cave || self.is_over() {
+        if self.in_cave || self.is_in_monster_world() || self.is_over() {
             return None;
         }
         let player = self.player.rect();
         let forward = if self.player.facing == Facing::Left { -1.0 } else { 1.0 };
-        let wanted = self.world.wrap_x(player.center().x + forward * DOKKAEBI_QA_SPAWN_DISTANCE);
+        let wanted = self.combat.dokkaebis.free_spot_from(player.center().x + forward * DOKKAEBI_QA_SPAWN_DISTANCE, forward);
+        let wanted = self.world.wrap_x(wanted);
         self.combat.spawn_dokkaebi(wanted, self.world.ground_y)
     }
 
@@ -1350,7 +1394,7 @@ impl Game {
     /// 주인공이 지금 있는 곳(맵이나 동굴)에 놓인 안테나의 네모. 화면은 이것이 Some일 때만 그린다.
     /// 꺼져 있거나, 이미 주웠거나, 다른 곳에 있으면 None이다.
     pub fn antenna_here(&self) -> Option<Rect> {
-        let antenna = self.antenna.filter(|_| self.antenna_is_on)?;
+        let antenna = self.antenna.filter(|_| self.antenna_is_on && !self.is_in_monster_world())?;
         ((antenna.place == AntennaPlace::Cave) == self.in_cave).then_some(antenna.rect)
     }
 
@@ -1370,7 +1414,7 @@ impl Game {
     /// 안테나를 켜고 플레이어 앞 땅으로 옮긴다 (`?qa` 전용). 앞이 막혔으면 뒤에, 뒤도 막혔으면 조금 더 먼 빈자리에 놓는다.
     /// 이미 주웠거나 판이 끝났으면 아무 일 없이 false다.
     pub fn put_antenna_in_front_of_player(&mut self) -> bool {
-        if self.gathering.bag.has_antenna || self.is_over() {
+        if self.gathering.bag.has_antenna || self.is_over() || self.is_in_monster_world() {
             return false;
         }
         self.turn_on_antenna();
@@ -1387,8 +1431,13 @@ impl Game {
         true
     }
 
-    /// 지금 열려 있는 저승문. 화면은 이것이 Some일 때만 그린다. 연 밤이 지나면 None이다.
+    /// 지금 열려 있는 저승문. 화면은 이것이 Some일 때만 그린다. 연 밤이 지났거나 몬스터 세계에 있으면 None이다.
     pub fn gate_here(&self) -> Option<Gate> {
+        self.open_gate().filter(|_| !self.is_in_monster_world())
+    }
+
+    /// 원래 맵에 열려 있는 저승문.
+    fn open_gate(&self) -> Option<Gate> {
         // `?qa`가 시계만 넘겨도 어제 문이 남지 않게 날까지 본다.
         self.gate.filter(|gate| self.clock.is_night() && gate.night_of_day == self.clock.day_number())
     }
@@ -1400,7 +1449,7 @@ impl Game {
             None
         } else if !self.gathering.bag.has_antenna {
             Some(CantOpenGate::NoAntenna)
-        } else if self.in_cave || self.shop.is_open() {
+        } else if self.in_cave || self.shop.is_open() || self.is_in_monster_world() {
             Some(CantOpenGate::Inside)
         } else if !self.clock.is_night() {
             Some(CantOpenGate::Daytime)
@@ -1428,7 +1477,7 @@ impl Game {
 
     /// 연 밤이 지났으면 저승문을 치운다.
     fn close_gate_after_its_night(&mut self) {
-        if self.gate_here().is_some() {
+        if self.open_gate().is_some() {
             return;
         }
         if let Some(gate) = self.gate.take() {
@@ -1439,7 +1488,7 @@ impl Game {
     /// 안테나를 가지고 저승문을 열 수 있는 가장 가까운 밤으로 간다 (`?qa` 전용). 이미 그런 밤이면 시계는 그대로다.
     /// 다른 `?qa` 시간 단축처럼 시계만 넘긴다: 그 사이의 퀴즈와 미션은 오지 않는다. 판이 끝났으면 아무 일 없이 false다.
     pub fn go_to_gate_night_with_antenna(&mut self) -> bool {
-        if self.is_over() {
+        if self.is_over() || self.is_in_monster_world() {
             return false;
         }
         if self.in_cave {
@@ -1454,6 +1503,92 @@ impl Game {
             }
             self.clock.update(self.clock.seconds_left_in_phase() + PHYSICS_STEP_SECONDS);
         }
+        true
+    }
+
+    /// 주인공이 지금 몬스터 세계에 있으면 true. 땅은 `here()`(너비 `here().width`), 도깨비는 `combat.dokkaebis.list`다.
+    pub fn is_in_monster_world(&self) -> bool {
+        self.monster_world.is_some()
+    }
+
+    /// 지난번 뒤로 생긴 몬스터 세계 일(도착, 모두 잡음, 돌아옴)을 모두 받는다. 화면이 `update` 뒤에 부른다.
+    pub fn take_monster_world_events(&mut self) -> Vec<MonsterWorldEvent> {
+        std::mem::take(&mut self.monster_world_events)
+    }
+
+    /// 열린 저승문으로 들어간다. 문 앞에서 E 키나 "들어가기" 버튼을 새로 누르면 `use_thing`이 부른다. 문이 없으면 아무 일도 없다.
+    fn enter_monster_world(&mut self) {
+        let Some(gate) = self.gate_here() else {
+            return;
+        };
+        let monster_world = MonsterWorld::new(gate.opened_from_x);
+        self.gathering.stop_mining();
+        self.combat.day_number = self.clock.day_number();
+        self.combat.meet_dokkaebis(&dokkaebi_spots(), monster_world.ground.ground_y);
+        self.monster_world = Some(monster_world);
+        self.put_player_on_ground(MONSTER_WORLD_ARRIVAL_X);
+        self.player.facing = Facing::Right;
+        self.monster_world_events.push(MonsterWorldEvent::Arrived { at: self.player.rect().center() });
+    }
+
+    /// 아침이 되어 저승문을 열었던 자리로 돌아온다. 막혔으면 가장 가까운 빈 땅이고, 잠깐 다치지 않는다 (임시-226).
+    fn return_from_monster_world(&mut self) {
+        let Some(monster_world) = self.monster_world.take() else {
+            return;
+        };
+        self.combat.dokkaebis.list.clear();
+        self.put_player_on_ground(free_spot_to_return(&self.world, monster_world.opened_from_x));
+        self.player.pos.x = self.world.wrap_x(self.player.pos.x);
+        self.combat.health.stay_safe_for(MONSTER_WORLD_RETURN_SAFE_SECONDS);
+        self.monster_world_events.push(MonsterWorldEvent::Returned { at: self.player.rect().center() });
+    }
+
+    /// 몬스터 세계의 한 프레임: 공격과 도깨비만 있다. 원래 맵의 몬스터·미스·무기·시민과 기다리는 문제는 그대로 멈춰 있다.
+    fn fight_in_monster_world(&mut self, input: &PlayerInput, dt: f32, events: &mut Vec<GameEvent>) {
+        let body = self.player.rect();
+        let mut happened = Vec::new();
+        if input.attack_pressed {
+            happened = self.combat.attack_with(body, self.player.facing, self.weapons.held_attack(), self.attack_reach());
+        }
+        if let Some(monster_world) = &self.monster_world {
+            happened.extend(self.combat.update_only_dokkaebis(dt, body, &monster_world.ground));
+        }
+        self.drop_dokkaebi_coins(&happened, events);
+        events.extend(happened.into_iter().map(GameEvent::Combat));
+        self.tell_when_all_dokkaebis_are_gone();
+    }
+
+    fn tell_when_all_dokkaebis_are_gone(&mut self) {
+        let all_gone = self.combat.dokkaebis.list.is_empty() && !self.combat.health.is_down();
+        let at = self.player.rect().center();
+        if let Some(monster_world) = self.monster_world.as_mut().filter(|m| all_gone && !m.all_defeated_told) {
+            monster_world.all_defeated_told = true;
+            self.monster_world_events.push(MonsterWorldEvent::AllDefeated { at });
+        }
+    }
+
+    /// 바로 몬스터 세계로 간다 (`?qa` 전용): 저승문을 열 수 있는 밤으로 가서, 문이 없으면 열고 들어간다.
+    /// 창이 열려 있거나 판이 끝났거나 이미 거기 있으면 아무 일 없이 false다.
+    pub fn go_to_monster_world(&mut self) -> bool {
+        if !self.can_use_potion_now() || self.is_waiting_to_open_quiz() || !self.go_to_gate_night_with_antenna() {
+            return false;
+        }
+        if self.gate_here().is_none() {
+            self.use_antenna();
+        }
+        self.enter_monster_world();
+        self.is_in_monster_world()
+    }
+
+    /// 오늘 밤이 끝나는 06:00 바로 앞으로 시계만 옮긴다 (`?qa` 전용). 벌써 그만큼 가까우면 그대로다. 판이 끝났으면 false다.
+    pub fn go_to_just_before_morning(&mut self) -> bool {
+        if self.is_over() {
+            return false;
+        }
+        if !self.clock.is_night() {
+            self.clock.update(self.clock.seconds_left_in_phase() + PHYSICS_STEP_SECONDS);
+        }
+        self.clock.update((self.clock.seconds_left_in_phase() - MONSTER_WORLD_QA_SECONDS_BEFORE_MORNING).max(0.0));
         true
     }
 

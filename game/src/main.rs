@@ -8,7 +8,7 @@ mod view;
 
 use logic::character::CharacterKind;
 use logic::combat::CombatEvent;
-use logic::game::{Game, GameEvent, GatherEvent};
+use logic::game::{Game, GameEvent, GatherEvent, Usable};
 use logic::help::Help;
 use logic::mission::MissionEvent;
 use logic::player::PlayerInput;
@@ -36,6 +36,7 @@ use view::input::{
     pocket_keys_pressed, switch_weapon_pressed, up_enters, MenuInput,
 };
 use view::gather::GatherView;
+use view::monster_world::GatePress;
 use view::math::{apply_quiz_input, draw_math};
 use view::touch::{
     draw_back_button, draw_rotate_hint, draw_touch_controls, next_touch_mode, play_buttons_with_mine, show_rotate_hint, ButtonKind, TouchControls,
@@ -161,6 +162,10 @@ fn settings_to_save(events: &[TutorialEvent], tutorial: &Tutorial, settings: &Se
 
 /// `?qa` 단축 하나를 하고, 불러낸 일(도깨비 나타남)과 알려 줄 글(안테나 자리)을 효과로 보여 준다.
 fn qa_do(game: &mut Game, action: view::qa::QaAction, effects: &mut Effects) {
+    if let Some(why) = view::qa::why_blocked(game, action) {
+        effects.show_message(why);
+        return;
+    }
     if let Some(event) = view::qa::apply(game, action) {
         effects.on_combat_near_boxes(event, &[]);
     }
@@ -182,6 +187,16 @@ fn cap_frame_seconds(frame_time: f32) -> f32 {
 /// 규칙(수학 문제가 열리면 멈추기 포함)은 `Game::update_with_time_scale`에 있다.
 fn update_with_time_scale(game: &mut Game, input: &PlayerInput, dt: f32, time_scale: f32) -> Vec<GameEvent> {
     game.update_with_time_scale(input, dt, time_scale)
+}
+
+/// 몬스터 세계에 갈 수 있거나 가 있는지: 그 음악은 이때부터 받는다. 안테나가 없는 일반 플레이는 받지 않는다 (REVIEW-039 2번).
+fn may_go_to_monster_world(game: &Game) -> bool {
+    game.gathering.bag.has_antenna || game.gate_here().is_some() || game.is_in_monster_world()
+}
+
+/// 몬스터 세계에서 저절로 돌아올 때(06:00)까지 남은 실제 초. 다른 곳이거나 판이 끝났으면 None.
+fn seconds_to_come_back(game: &Game, time_scale: f32) -> Option<f32> {
+    (game.is_in_monster_world() && game.clock.is_night() && !game.is_over()).then(|| game.clock.seconds_left_in_phase() / time_scale)
 }
 
 /// 버틴 날이 최고 기록보다 크면 기록을 올리고 저장한다 (US-044, D35: 쓰러질 때도, 나갈 때도).
@@ -483,6 +498,8 @@ async fn main() {
                     }
                     let window_up = window_open || *paused || bag.open || help.is_open() || qa.open;
                     today_banner.update(dt, today_banner_held(window_up, gathered.popup_showing(), tips.current()));
+                    // 하얀 화면도: 돌아오자마자 창이 떠도 걷힌다 (US-157)
+                    effects.white.update(dt);
                     // 상점의 "샀어요!"는 진짜 시간으로 흐른다 (게임은 멈춰 있어도)
                     shop_view.update(dt);
                     // 가방 버튼 반짝임과 아래 키 안내 8초: 창(멈춤·가방·퀴즈·상점·제작대)이 열린 동안은 안내 시간이 줄지 않는다 (임시-76)
@@ -691,20 +708,29 @@ async fn main() {
                         let up_enter = up_enters(game.usable_in_reach());
                         let (keys, lock) = hold_walk_until_released(*walk_lock || window_open, merge_touch(player_input(up_enter), &touched));
                         *walk_lock = lock;
-                        let input = if window_open { PlayerInput::default() } else { keys };
+                        let mut input = if window_open { PlayerInput::default() } else { keys };
                         // 캐기·들어가기·만들기: E 키나 캐기 버튼을 누르고 있는 동안 (임시-16, 임시-17)
                         // 창이 열린 동안에도 실제 누름을 넘긴다: 멈춘 동안은 logic의 forget_mining이 막고, 닫은 뒤 꾹 누른 E를 새 누름으로 보지 않는다 (REVIEW-017 1번)
-                        game.mine_held = mine_key_down(up_enter) || touch.is_held(ButtonKind::Mine) || touched.mine_pressed;
+                        let mine = mine_key_down(up_enter) || touch.is_held(ButtonKind::Mine) || touched.mine_pressed;
+                        // 저승문은 화면이 하얘진 뒤에 들어간다 (US-153). 하얘지는 동안 게임은 멈춘다
+                        let gate_press = effects.white.press(!window_open && game.usable_in_reach() == Some(Usable::Gate), mine, dt);
+                        game.mine_held = match gate_press {
+                            GatePress::AsPressed => mine,
+                            GatePress::Hold => false,
+                            GatePress::GoIn => true,
+                        };
+                        let game_dt = gate_press.game_dt(dt);
+                        if gate_press != GatePress::AsPressed {
+                            input = PlayerInput::default();
+                        }
                         if shows_swing(input.attack_pressed, ended.is_none()) {
                             effects.start_swing(game.weapons.held());
                             mixer.request(sfx_for_swing(game.weapons.held()));
                         }
                         let visible_before: Vec<bool> = game.coins.list.iter().map(|c| c.is_visible()).collect();
-                        let events = if fast_forward_now(*fast_forward, *ff_by_hand, game.tutorial.state()) {
-                            update_with_time_scale(game, &input, dt, config::DEV_FAST_FORWARD_SCALE)
-                        } else {
-                            game.update(&input, dt)
-                        };
+                        let time_scale = if fast_forward_now(*fast_forward, *ff_by_hand, game.tutorial.state()) { config::DEV_FAST_FORWARD_SCALE } else { 1.0 };
+                        let events = if time_scale == 1.0 { game.update(&input, game_dt) } else { update_with_time_scale(game, &input, game_dt, time_scale) };
+                        effects.white.watch_morning(seconds_to_come_back(game, time_scale));
                         // 2) 이벤트 처리: 효과와 쓰러진 화면. 낮/밤이 바뀌는 건 하늘 색과 정보판이 보여 준다.
                         //    (아침 인사 문구·소리는 아이와 정한 뒤에 — US-012, M7 사운드)
                         // 상자 일은 먼저 받아 둔다: 상자에서 나온 몬스터는 "얍얍 공격하라" 없이 머리 위 "공격!"만 (부모님 결정 2026-11-14)
@@ -778,6 +804,10 @@ async fn main() {
                         if let Some(after) = settings_to_save(&tutorial_events, &game.tutorial, &settings) {
                             settings = after;
                             view::web::save_settings(&settings);
+                        }
+                        // 몬스터 세계 (US-153·157): 하얀 화면이 걷히고 글이 차례로 나온다. 위 효과들보다 나중에 받아서 떠난 곳의 효과를 치운다
+                        for event in game.take_monster_world_events() {
+                            effects.on_monster_world(event, game.is_cleared());
                         }
                         // 깜짝 미션 (US-086): 미스 말풍선, 성공·실패 글. 클리어한 아침의 실패 글은 띄우지 않는다
                         for event in game.take_mission_events() {
@@ -858,6 +888,9 @@ async fn main() {
             Some(MusicChange::Play(track)) => audio.set_music(Some(track)),
             Some(MusicChange::Stop) => audio.set_music(None),
             None => {}
+        }
+        if matches!(&scene, Scene::Play { game, .. } if may_go_to_monster_world(game)) {
+            audio.load_monster_world_music();
         }
         audio.update_music(dt, sound.music_volume(esc_paused));
         for sfx in mixer.take_playable(dt, &sound, esc_paused) {
@@ -951,6 +984,26 @@ mod tests {
 
     const FRAME: f32 = 1.0 / 60.0;
     const SEED: u32 = 7;
+
+    /// 하얘진 바로 그 프레임에 좀비에게 맞거나 06:00이 겹쳐도 들어가진다: 그 프레임에는 시간이 안 흐른다 (REVIEW-039 1번).
+    #[test]
+    fn going_in_when_white_works_even_if_hit_or_the_night_ends_that_frame() {
+        // (누름, 좀비가 닿았나 — 아니면 06:00 직전, 들어가지나)
+        for (press, hit, goes_in) in [(GatePress::GoIn, true, true), (GatePress::GoIn, false, true), (GatePress::AsPressed, true, false), (GatePress::AsPressed, false, false)] {
+            let mut g = Game::new(CharacterKind::Niro, SEED);
+            assert!(!may_go_to_monster_world(&g), "안테나가 없으면 음악을 받지 않는다");
+            g.go_to_gate_night_with_antenna();
+            assert!(may_go_to_monster_world(&g) && g.use_antenna());
+            if hit {
+                g.combat.zombies.list = vec![logic::monster::Zombie::new(g.player.pos.x, config::GROUND_Y, false)];
+            } else {
+                g.clock.update(g.clock.seconds_left_in_phase() - FRAME / 2.0);
+            }
+            g.mine_held = true;
+            g.update(&PlayerInput::default(), press.game_dt(FRAME));
+            assert_eq!(g.is_in_monster_world(), goes_in, "{press:?} {hit}");
+        }
+    }
 
     /// 상자 자리가 고정된 맵의 새 게임. 여기 규칙들은 랜덤 상자와 상관없다 (D36은 d36_random_boxes.rs).
     fn m1_game(kind: CharacterKind) -> Game {

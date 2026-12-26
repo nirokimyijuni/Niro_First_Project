@@ -6,7 +6,8 @@ use super::player::Facing;
 use crate::config::{
     BOX_AREA_LEFT, BOX_AREA_RIGHT, BOX_BIG_CHANCE, BOX_BIG_SIZE, BOX_CLEAR_AROUND_CAVE, BOX_CLEAR_AROUND_DOOR,BOX_COUNT_MAX, BOX_COUNT_MIN, BOX_GAP_CHANCE,
     BOX_MIN_GAP, BOX_SMALL_SIZE, CAVE_ENTRANCE_HEIGHT, CAVE_ENTRANCE_WIDTH, CAVE_ENTRANCE_X, CAVE_EXIT_X, CITIZEN_RUN_UP_ROOM, CITIZEN_XS,
-    GROUND_Y, HIDE_SPOTS, HOUSE_DOOR_HEIGHT, HOUSE_DOOR_WIDTH, HOUSE_DOOR_X, HOLE_DEPTH, HOLE_LEFT, HOLE_WIDTH, MAP_WIDTH, NO_BOX_MARGIN, PLACE_NAMES, ROCK_STEPS, SCREEN_WIDTH,
+    GROUND_Y, HIDE_SPOTS, HOUSE_DOOR_HEIGHT, HOUSE_DOOR_WIDTH, HOUSE_DOOR_X, HOLE_DEPTH, HOLE_LEFT, HOLE_WIDTH, MAP_WIDTH, MONSTER_WORLD_BORDER_X, MONSTER_WORLD_LEFT,
+    MONSTER_WORLD_NAME, MONSTER_WORLD_WIDTH, NO_BOX_MARGIN, PLACE_NAMES, ROCK_STEPS, SCREEN_WIDTH,
     TREE_BRANCHES, TREE_HEIGHT, TREE_WIDTH, TREE_XS, WORKBENCH_HEIGHT, WORKBENCH_WIDTH, WORKBENCH_X,
 };
 #[cfg(test)]
@@ -15,12 +16,18 @@ use macroquad::math::Rect;
 
 /// D61 고리에서 `to_x`를 `from_x` 가까이로 옮기려면 더할 값. 이미 짧은 쪽이면 정확히 0이다.
 /// 긴 맵 절반보다 짧은 M1 맵은 늘 0이라서, 맵을 몰라도 고리가 아닌 맵을 바꾸지 않는다.
+/// 몬스터 세계(US-153)는 x가 멀리 떨어져 있어서 x로 알아보고 그 땅의 너비로 감는다. 두 세계 사이는 감지 않아서 늘 아주 멀다.
 fn ring_shift(from_x: f32, to_x: f32) -> f32 {
     let distance = to_x - from_x;
-    if distance.abs() <= MAP_WIDTH / 2.0 {
+    let ring = match (from_x > MONSTER_WORLD_BORDER_X, to_x > MONSTER_WORLD_BORDER_X) {
+        (false, false) => MAP_WIDTH,
+        (true, true) => MONSTER_WORLD_WIDTH,
+        _ => return 0.0,
+    };
+    if distance.abs() <= ring / 2.0 {
         0.0
     } else {
-        -MAP_WIDTH * (distance / MAP_WIDTH).round()
+        -ring * (distance / ring).round()
     }
 }
 
@@ -105,6 +112,29 @@ impl World {
         World { width: SCREEN_WIDTH, ground_y: GROUND_Y, obstacles: Vec::new() }
     }
 
+    /// US-153 몬스터 세계의 땅: 상자도 구멍도 없고, 긴 맵처럼 옆으로 이어진다. x는 `MONSTER_WORLD_LEFT`부터다.
+    pub fn monster_world() -> World {
+        World { width: MONSTER_WORLD_WIDTH, ground_y: GROUND_Y, obstacles: Vec::new() }
+    }
+
+    pub fn is_monster_world(&self) -> bool {
+        self.width == MONSTER_WORLD_WIDTH
+    }
+
+    /// 옆으로 이어지는 땅인지 (긴 맵, 몬스터 세계). 아니면 끝에서 멈춘다 (M1 연습 맵, 동굴).
+    fn is_ring(&self) -> bool {
+        self.is_long_map() || self.is_monster_world()
+    }
+
+    /// 땅의 왼쪽 끝 x.
+    fn left(&self) -> f32 {
+        if self.is_monster_world() {
+            MONSTER_WORLD_LEFT
+        } else {
+            0.0
+        }
+    }
+
     /// 가운데가 `center_x`이고 땅 위에 선 네모.
     pub fn thing_on_ground(&self, center_x: f32, width: f32, height: f32) -> Rect {
         Rect::new(center_x - width / 2.0, self.ground_y - height, width, height)
@@ -140,26 +170,26 @@ impl World {
 
     /// 구멍·구조물·미스·시민과 고리(D61)는 긴 맵에만 있다. M1 연습 맵은 옛 규칙 그대로다.
     pub fn is_long_map(&self) -> bool {
-        self.width >= MAP_WIDTH
+        self.width >= MAP_WIDTH && !self.is_monster_world()
     }
 
-    /// 긴 맵이면 `x`를 0 이상 폭 미만으로 감는다. M1 연습 맵은 그대로 둔다.
+    /// 이어지는 땅이면 `x`를 왼쪽 끝부터 폭 안으로 감는다. M1 연습 맵은 그대로 둔다.
     pub fn wrap_x(&self, x: f32) -> f32 {
-        if !self.is_long_map() {
+        if !self.is_ring() {
             return x;
         }
         // rem_euclid는 아주 작은 음수에서 폭 자체를 돌려줄 수 있다.
-        let wrapped = x.rem_euclid(self.width);
+        let wrapped = (x - self.left()).rem_euclid(self.width);
         if wrapped >= self.width {
-            0.0
+            self.left()
         } else {
-            wrapped
+            self.left() + wrapped
         }
     }
 
-    /// 폭이 `body_width`인 몸의 왼쪽 `x`를 맵에 맞춘다: 긴 맵은 감고, M1 연습 맵은 끝에서 멈춘다.
+    /// 폭이 `body_width`인 몸의 왼쪽 `x`를 맵에 맞춘다: 이어지는 땅은 감고, M1 연습 맵은 끝에서 멈춘다.
     pub fn keep_on_map(&self, x: f32, body_width: f32) -> f32 {
-        if self.is_long_map() {
+        if self.is_ring() {
             self.wrap_x(x)
         } else {
             x.clamp(0.0, self.width - body_width)
@@ -257,7 +287,7 @@ impl World {
     /// M1 연습 맵은 끝에서 멈춘다.
     pub fn camera_left(&self, player_center_x: f32) -> f32 {
         let centered = player_center_x - SCREEN_WIDTH / 2.0;
-        if self.is_long_map() {
+        if self.is_ring() {
             centered
         } else {
             centered.clamp(0.0, (self.width - SCREEN_WIDTH).max(0.0))
@@ -278,6 +308,9 @@ impl World {
 
     /// 월드 `x`가 있는 장소 이름.
     pub fn place_name_at(&self, x: f32) -> &'static str {
+        if self.is_monster_world() {
+            return MONSTER_WORLD_NAME;
+        }
         PLACE_NAMES[self.place_index_at(x)]
     }
 

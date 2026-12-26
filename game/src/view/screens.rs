@@ -7,13 +7,14 @@ use super::antenna::draw_antenna;
 use super::assets::{height_with_antenna, Assets};
 use super::boxes;
 use super::coin::draw_coins;
-use super::effects::{draw_bubble, Effects};
+use super::effects::{draw_bubble, Effects, DOKKAEBI_CALL_Y};
 use super::gameover::{draw_end_panel, draw_fallen_player, EndScreen};
 use super::gate::draw_gate;
 use super::gather::{self, GatherView};
 use super::bag::{self, BagView};
 use super::hud;
 use super::mission;
+use super::monster_world;
 use super::places;
 use super::screen::{set_shake, shake, Letterbox, VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::sky::{self, mix, night, Canvas, GpuCanvas, SkyArt, SkyLook};
@@ -26,7 +27,7 @@ use super::items;
 use super::shop;
 use super::skates;
 use crate::config::{
-    CITIZEN_HELP_TEXT, DEV_FAST_FORWARD_SCALE, PRACTICE_MARK_BOB, PRACTICE_MARK_ABOVE, PRACTICE_MARK_COLOR, PRACTICE_MARK_RADIUS, PRACTICE_MARK_TURN_SPEED, PRACTICE_MONSTER_HEIGHT,
+    CITIZEN_HELP_TEXT, DOKKAEBI_HELLO_TEXT, DEV_FAST_FORWARD_SCALE, PRACTICE_MARK_BOB, PRACTICE_MARK_ABOVE, PRACTICE_MARK_COLOR, PRACTICE_MARK_RADIUS, PRACTICE_MARK_TURN_SPEED, PRACTICE_MONSTER_HEIGHT,
     PRACTICE_MONSTER_STOP_DISTANCE, PRACTICE_TINT, ZOMBIE_HEIGHT,
 };
 use crate::logic::character::CharacterKind;
@@ -108,6 +109,9 @@ const WEAPON_BLINKS_PER_SECOND: f32 = 4.0;
 const CITIZEN_BUBBLE_GAP: f32 = 22.0;
 /// 멈춘 일반 시민이 고개를 돌리는 간격 (초). 멈추는 2초 동안 두어 번 두리번거린다.
 const CITIZEN_LOOK_SECONDS: f32 = 0.6;
+
+/// 도깨비 몸 가운데가 화면 끝에서 이만큼 넘게 나가면 그리지 않는다
+const DOKKAEBI_OFF_SCREEN: f32 = 100.0;
 
 /// 캐릭터 고르기 화면에서 `index`번째 카드 네모.
 pub fn select_card_rect(index: usize) -> Rect {
@@ -209,12 +213,11 @@ fn draw_wood_box(r: Rect, d: f32) {
 
 /// 화면 양옆(또는 위아래)의 남는 띠를 장면에 맞춰 이어 칠한다: 하늘·바다·땅 색을 가장자리에서 늘린다.
 /// 창 전체를 기본 카메라(창 좌표)로 칠하고 나서 게임 그림이 가운데를 덮는다. 규칙·터치 좌표와 상관없다.
-fn draw_side_fill(look: &SkyLook, ground_y: f32, camera_x: f32) {
-    let sea = places::sea_visible(camera_x);
-    let sky = sky::edge_column(look, ground_y, sea);
+/// `sky`는 땅 선까지의 색 줄, `left`·`right`는 화면 왼쪽·오른쪽 가장자리의 땅 색 [땅 선 위, 가운데, 깊은 곳].
+fn draw_side_fill(sky: &[(f32, Color)], left: [Color; 3], right: [Color; 3], ground_y: f32) {
     // 캔버스가 못 덮는 곳(아이폰 홈 화면 앱 아래)과 상태줄: 위는 하늘 맨 위, 아래는 땅 맨 아래 색
     // 땅 맨 아래 색은 왼쪽 → 오른쪽으로 변해서, 한 가지 색만 쓸 수 있는 웹 배경에는 가운데 값을 넣는다
-    let bottom = mix(places::edge_ground(look, camera_x)[2], places::edge_ground(look, camera_x + VIRTUAL_WIDTH)[2], 0.5);
+    let bottom = mix(left[2], right[2], 0.5);
     super::web::set_page_color(sky[0].1, bottom);
     let lb = Letterbox::current();
     if lb.offset.x < 0.5 && lb.offset.y < 0.5 {
@@ -225,8 +228,6 @@ fn draw_side_fill(look: &SkyLook, ground_y: f32, camera_x: f32) {
     let lip = ground_y + places::GROUND_LIP;
     let to_window = |y: f32| lb.offset.y + y * lb.scale;
     // 땅 색은 왼쪽 가장자리 → 오른쪽 가장자리로 가로로 서서히 섞는다 (세로로 긴 창에서 가운데 줄이 안 보이게)
-    let left = places::edge_ground(look, camera_x);
-    let right = places::edge_ground(look, camera_x + VIRTUAL_WIDTH);
     let mut stops: Vec<(f32, Color, Color)> = vec![(-1.0, sky[0].1, sky[0].1)];
     stops.extend(sky.iter().map(|&(y, c)| (to_window(y), c, c)));
     stops.extend([
@@ -258,7 +259,8 @@ fn draw_side_fill(look: &SkyLook, ground_y: f32, camera_x: f32) {
 /// 화면에 고정된 하늘·바다 → 카메라를 걸고 맵의 땅. 타이틀·고르기·플레이가 모두 같은 하늘을 쓴다.
 /// 끝나면 카메라가 `camera_x`에 걸려 있다.
 fn draw_background(assets: &Assets, look: &SkyLook, ground_y: f32, camera_x: f32) {
-    draw_side_fill(look, ground_y, camera_x);
+    let sky = sky::edge_column(look, ground_y, places::sea_visible(camera_x));
+    draw_side_fill(&sky, places::edge_ground(look, camera_x), places::edge_ground(look, camera_x + VIRTUAL_WIDTH), ground_y);
     let mut canvas = GpuCanvas { art: &assets.sky };
     sky::draw_sky(&mut canvas, look);
     if places::sea_visible(camera_x) {
@@ -375,9 +377,13 @@ fn draw_dokkaebis(assets: &Assets, game: &Game, tint: Color) {
     let (picture_height, feet_drop) = sprites::dokkaebi_picture_size(DOKKAEBI_SPRITE_HEIGHT);
     for (i, dokkaebi) in game.combat.dokkaebis.list.iter().enumerate() {
         let r = nearest_copy(dokkaebi.rect(), view_center(game));
+        // 몬스터 세계에는 60마리가 있다: 방망이와 독 기운까지 화면 밖이면 그리지 않는다
+        if (r.center().x - view_center(game)).abs() > VIRTUAL_WIDTH / 2.0 + DOKKAEBI_OFF_SCREEN {
+            continue;
+        }
         let t = if frozen { 0.0 } else { time() + i as f32 * 0.37 };
-        let Some((picture, flash)) = assets.dokkaebi.frame(sprites::dokkaebi_frame(dokkaebi.state, t)) else { continue };
-        let pose = sprites::dokkaebi_pose(dokkaebi.state, t, dokkaebi.club_raise_progress(), dokkaebi.facing);
+        let (frame, pose) = sprites::dokkaebi_look(dokkaebi, t);
+        let Some((picture, flash)) = assets.dokkaebi.frame(frame) else { continue };
         let feet = vec2(r.center().x, r.y + r.h + feet_drop);
         let tint = if dokkaebi.poison.is_on() {
             shop::draw_poison_aura(r, time() + i as f32);
@@ -389,6 +395,16 @@ fn draw_dokkaebis(assets: &Assets, game: &Game, tint: Color) {
         if dokkaebi.is_flashing() {
             draw_character(flash, feet, picture_height, dokkaebi.facing, pose, ZOMBIE_FLASH);
         }
+    }
+}
+
+/// 몬스터 세계에 도착한 뒤 가까운 도깨비 한둘의 첫인사 (US-153).
+fn draw_dokkaebi_hello(text: &TextPainter, game: &Game, effects: &Effects, camera_x: f32) {
+    let Some(alpha) = effects.hello.alpha() else { return };
+    let player_x = game.player.rect().center().x;
+    let from_player = game.combat.dokkaebis.list.iter().map(|d| shortest_dx(player_x, d.rect().center().x));
+    for dx in monster_world::hello_speakers(from_player).into_iter().filter(|dx| dx.abs() < VIRTUAL_WIDTH / 2.0) {
+        draw_bubble(text, DOKKAEBI_HELLO_TEXT, player_x + dx, DOKKAEBI_CALL_Y, camera_x, alpha);
     }
 }
 
@@ -530,10 +546,21 @@ pub fn draw_play(
     // 여기부터 맵 좌표: 아래 `look_at(0.0)`(화면 좌표로 되돌리는 곳)까지는 카메라를 따라 움직인다. 이 줄을 지우면 정보판·터치 버튼이 걸을 때 같이 밀린다 (BUG-037).
     // 움직이는 것은 화면에 가장 가까운 한 자리(`nearest_copy`)에만 그려서 두 번 보이지 않는다 (D61).
     // 동굴 안(임시-12)은 따로 된 한 화면: 맵의 미스·상자·코인·시민·무기·몬스터를 그리지 않는다.
-    let on_map = !game.in_cave;
-    if on_map {
-        draw_background(assets, &SkyLook::play(d, game.clock.time_of_day_minutes(), time()), game.world.ground_y, camera_x);
+    // 몬스터 세계(US-153)도 따로 된 곳이다: 원래 맵 것은 멈춘 채 두고, 배경과 도깨비만 그린다.
+    let in_monster_world = game.is_in_monster_world();
+    let on_map = !game.in_cave && !in_monster_world;
+    let look = SkyLook::play(d, game.clock.time_of_day_minutes(), time());
+    if in_monster_world {
+        let (ground_y, ground) = (game.here().ground_y, monster_world::ground_colors());
+        draw_side_fill(&monster_world::sky_stops(ground_y), ground, ground, ground_y);
+        monster_world::draw_background(&assets.sky, &look, ground_y, camera_x);
+    } else if on_map {
+        draw_background(assets, &look, game.world.ground_y, camera_x);
         places::on_ring_cameras(camera_x, |_| places::draw_structures(&game.world, d));
+        // 저승문 (US-152): 숨은 미스와 큰 돌·나무·상자보다 먼저. 문이 그 자리에 열려도 미스와 돌이 문 앞에 보인다 (BUG-048)
+        if let Some((gate, alpha)) = effects.gate.shown(game.gate_here().map(|g| g.rect)) {
+            draw_gate(&assets.m6.gate, nearest_copy(gate, view_x), alpha);
+        }
         // 미스 → 가리는 앞그림 → 상자. 상자가 먼저면 집 앞 상자가 집에 묻힌다.
         if let Some(miss) = game.miss.as_ref().filter(|m| m.is_hiding()) {
             draw_miss_like(&assets.m6.miss, nearest_copy(miss.rect(&game.world), view_x), time(), WHITE);
@@ -544,10 +571,6 @@ pub fn draw_play(
             let r = nearest_copy(b, view_x);
             draw_wood_box(r, d);
             boxes::draw_cracks(r, game.boxes.cracks_at(b), d);
-        }
-        // 저승문 (US-152): 맵 그림 앞, 코인·시민·몬스터·주인공 뒤
-        if let Some((gate, alpha)) = effects.gate.shown(game.gate_here().map(|g| g.rect)) {
-            draw_gate(&assets.m6.gate, nearest_copy(gate, view_x), alpha);
         }
         draw_coins(&game.coins, d, time(), view_x);
     } else {
@@ -587,10 +610,12 @@ pub fn draw_play(
         draw_zombies(assets, game, tint);
         draw_practice(assets, game, tint);
         draw_skeletons(assets, game, tint);
+    }
+    if !game.in_cave {
         draw_dokkaebis(assets, game, tint);
     }
     if let Some(fallen) = ended.filter(|e| !e.cleared) {
-        draw_fallen_player(texture, player, &game.world, feet.x, height, tint, fallen.seconds);
+        draw_fallen_player(texture, player, game.here(), feet.x, height, tint, fallen.seconds);
     } else if ended.is_some_and(|e| e.cleared) {
         // 클리어하면 맵 위 캐릭터 대신 가운데에서 크게 춤춘다 (draw_end_panel). 같은 캐릭터가 둘 보이지 않게.
     } else {
@@ -635,12 +660,14 @@ pub fn draw_play(
         game.combat.skeletons.projectiles.iter().for_each(|shot| draw_projectile(shot, view_x));
     }
     // 화면에 고정된 정보판·큰 알림 글의 자리 (화면 좌표). 머리 위 "쓰러졌어요"가 이 칸들을 피한다 (BUG-032).
-    let tag_space = if ended.is_none() { gather::usable_tag_screen_rect(game, view_x, camera_x) } else { None };
+    let show_tag = ended.is_none() && !effects.world_words_up();
+    let tag_space = if show_tag { gather::usable_tag_screen_rect(game, view_x, camera_x) } else { None };
     // 끝난 화면은 큰 글이 맨 위에 온다 (BUG-024). 쓰러질 때는 움직임이 끝난 뒤에 숨긴다
     let show_info = !game.is_cleared() && !ended.is_some_and(EndScreen::ready);
     // 큰 알림 글은 정보판(효과 줄·물건 칸, 폰 멈춤 버튼까지)과 곡괭이 안내 상자 아래에 쌓는다 (BUG-031, 임시-78)
     // 깜짝 미션 글 (US-086): 위쪽 가운데. 판이 끝나면 보이지 않는다
-    let mission_look = if ended.is_none() {
+    // 몬스터 세계에서는 미션이 멈춰 있어서 줄을 숨긴다. 돌아오면 다시 보인다 (US-153)
+    let mission_look = if ended.is_none() && !in_monster_world {
         let gap = (hud::left_panel_right(text, game.combat.level), hud::right_row1_left(text, game.clock.day_number(), game.wallet.coins()));
         mission::look(&effects.mission, game.mission_now().as_ref(), gap, |s, size| text.width(s, size))
     } else {
@@ -663,7 +690,13 @@ pub fn draw_play(
     effects.draw(text, r, player.facing, &assets.m6, camera_x, game.attack_reach(), &keep_words_off);
     if ended.is_none() {
         gather::draw_mining_progress(r, game.mining_progress());
+    }
+    if show_tag {
         gather::draw_usable_tag(text, game, view_x, camera_x, touch_mode, time());
+    }
+    // 주인공 위에 "쿵!" 표시가 있으면 말풍선이 그것을 가려서 말하지 않는다
+    if ended.is_none() && in_monster_world && tag_space.is_none() {
+        draw_dokkaebi_hello(text, game, effects, camera_x);
     }
     if ended.is_none() && on_map {
         boxes::draw_monster_shouts(text, game, view_x, camera_x);
@@ -710,6 +743,7 @@ pub fn draw_play(
     if let Some(ended) = ended {
         draw_end_panel(text, ended, texture, &assets.fireworks);
     }
+    effects.white.draw();
 }
 
 #[cfg(test)]
