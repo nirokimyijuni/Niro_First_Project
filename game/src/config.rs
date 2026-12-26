@@ -235,6 +235,42 @@ pub const SKELETON_DODGE_SENSE_DISTANCE: f32 = 40.0;
 /// US-049 피할 때 뛰어오르는 속도 (초당 픽셀). 발이 화살 높이보다 높이 올라가야 한다.
 pub const SKELETON_DODGE_JUMP_SPEED: f32 = 560.0;
 
+// ---- M13 도깨비 (US-147, D118). 뿔 0·방망이 1은 아이가 말한 값, 나머지는 니로·수산나가 정한 임시값 (임시-207) ----
+
+/// 도깨비 크기 (가로, 세로). 그림 96x128의 절반 비율이고 스켈레톤보다 조금 크다 (임시).
+pub const DOKKAEBI_WIDTH: f32 = 54.0;
+pub const DOKKAEBI_HEIGHT: f32 = 72.0;
+/// 도깨비 체력 (1일째). 임시-207.
+pub const DOKKAEBI_HP: u32 = 2;
+/// true면 날이 갈수록 새로 나오는 도깨비 체력도 좀비·스켈레톤처럼 는다 (`MONSTER_HP_*`). false면 늘 `DOKKAEBI_HP`.
+pub const DOKKAEBI_HP_GROWS_WITH_DAYS: bool = true;
+/// 느리게 걷는 속도 (초당 픽셀). 카스테라(`ZOMBIE_WALK_SPEED`)와 스켈레톤보다 느리다. "활동력이 없어"의 임시 뜻 (임시-207).
+pub const DOKKAEBI_WALK_SPEED: f32 = 36.0;
+/// 맞은 도깨비가 반짝이는 시간 (초)
+pub const DOKKAEBI_HIT_FLASH_SECONDS: f32 = ZOMBIE_HIT_FLASH_SECONDS;
+/// 뿔 공격력: 뿔에 닿아도 체력이 줄지 않는다 (아이가 말한 값). 0이면 닿아도 아무 일이 없고 무적 시간도 생기지 않는다.
+pub const DOKKAEBI_HORN_ATTACK: u32 = 0;
+/// 방망이 공격력 (아이가 말한 값)
+pub const DOKKAEBI_CLUB_ATTACK: u32 = 1;
+/// 방망이가 몸 앞으로 닿는 거리 (픽셀)
+pub const DOKKAEBI_CLUB_REACH: f32 = 56.0;
+/// 플레이어가 몸 앞 이만큼 안에 들어오면 방망이를 들기 시작한다 (픽셀, 몸 모서리끼리)
+pub const DOKKAEBI_CLUB_START_DISTANCE: f32 = 48.0;
+/// 방망이를 들어 올리고 내리치기 전까지 (초). 이 동안 도깨비는 멈춰 서서 플레이어가 피할 수 있다.
+pub const DOKKAEBI_CLUB_WINDUP_SECONDS: f32 = 0.6;
+/// 내리친 뒤 다시 걷기 전까지 쉬는 시간 (초)
+pub const DOKKAEBI_CLUB_REST_SECONDS: f32 = 1.2;
+/// 쓰러뜨리면 떨어뜨리는 코인 수 (임시-207)
+pub const DOKKAEBI_COIN_DROP: u32 = 1;
+/// 한 화면에 함께 있을 수 있는 도깨비 수 (US-153: 화면에 4마리까지)
+pub const DOKKAEBI_MAX_ON_SCREEN: usize = 4;
+/// `?qa`로 불러낼 때 플레이어 앞 이만큼 떨어진 곳에 선다 (픽셀)
+pub const DOKKAEBI_QA_SPAWN_DISTANCE: f32 = 220.0;
+/// 도깨비 첫 등장 말 (임시, 아이가 바꿀 수 있음)
+pub const DOKKAEBI_HELLO_TEXT: &str = "헤헤, 방망이 나가신다!";
+/// 도깨비가 쓰러질 때 나오는 글 ("쓰러졌어요"만 쓴다, 피는 없다)
+pub const DOKKAEBI_DEFEATED_TEXT: &str = "도깨비가 쓰러졌어요";
+
 /// US-046 화살 쏘는 간격(초), 속도(초당 픽셀), 길이(픽셀)
 pub const ARROW_INTERVAL_SECONDS: f32 = 3.0;
 pub const ARROW_SPEED: f32 = 240.0;

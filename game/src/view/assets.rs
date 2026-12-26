@@ -8,6 +8,7 @@ use super::english::{picture_files, picture_path, EnglishArt};
 use super::sky::SkyArt;
 use super::title::TitleArt;
 use crate::logic::character::CharacterKind;
+use super::sprites::DokkaebiFrame;
 use crate::logic::skeleton::SkeletonStage;
 use crate::logic::weapon::Weapon;
 use macroquad::prelude::*;
@@ -161,6 +162,41 @@ pub struct Assets {
     pub english: EnglishArt,
     /// 새 기록 폭죽 그림 (US-132)
     pub fireworks: FireworkArt,
+    /// 도깨비 그림 (US-147)
+    pub dokkaebi: DokkaebiArt,
+}
+
+/// 도깨비 그림 네 장 (`DokkaebiFrame::ALL` 순서, 각각 (그림, 같은 모양의 흰 그림)). 못 받은 그림은 비어 있고 그 도깨비 모습만 안 그린다.
+pub struct DokkaebiArt {
+    frames: Vec<Option<(Texture2D, Texture2D)>>,
+}
+
+impl DokkaebiArt {
+    fn paths() -> Vec<String> {
+        DokkaebiFrame::ALL.iter().map(|f| format!("assets/sprites/dokkaebi/{}", f.file())).collect()
+    }
+
+    fn from_files(files: Vec<FileResult>) -> DokkaebiArt {
+        let frames = files
+            .into_iter()
+            .map(|file| {
+                let image = Image::from_file_with_format(&file.ok()?, Some(ImageFormat::Png)).ok()?;
+                let texture = |image: &Image| {
+                    let t = Texture2D::from_image(image);
+                    t.set_filter(FilterMode::Linear); // 96×128 그림을 줄여 그려서 부드럽게
+                    t
+                };
+                Some((texture(&image), texture(&white_silhouette(&image))))
+            })
+            .collect();
+        DokkaebiArt { frames }
+    }
+
+    /// (그림, 맞았을 때 번쩍이는 흰 그림). 못 받았으면 None.
+    pub fn frame(&self, frame: DokkaebiFrame) -> Option<(&Texture2D, &Texture2D)> {
+        let index = DokkaebiFrame::ALL.iter().position(|f| *f == frame)?;
+        self.frames.get(index)?.as_ref().map(|(picture, flash)| (picture, flash))
+    }
 }
 
 /// 미스·시민·무기 그림. 둘레 여백을 잘라서 그림 아래 끝 = 발이다.
@@ -301,8 +337,10 @@ impl Assets {
             .chain(m6_paths.iter().cloned())
             .chain(english_names.iter().map(|name| picture_path(name)))
             .chain(FireworkArt::paths())
+            .chain(DokkaebiArt::paths())
             .collect();
         let mut files = fetch_all(&paths).await;
+        let dokkaebi_files = files.split_off(files.len() - DokkaebiFrame::ALL.len());
         let firework_files = files.split_off(2 + SKELETON_PATHS.len() + m6_paths.len() + english_names.len());
         let english_files = files.split_off(2 + SKELETON_PATHS.len() + m6_paths.len());
         let m6_files = files.split_off(2 + SKELETON_PATHS.len());
@@ -342,6 +380,7 @@ impl Assets {
             m6: M6Art::from_files(m6_files),
             english: EnglishArt::from_files(&english_names, english_files),
             fireworks: FireworkArt::from_files(firework_files),
+            dokkaebi: DokkaebiArt::from_files(dokkaebi_files),
         }
     }
 

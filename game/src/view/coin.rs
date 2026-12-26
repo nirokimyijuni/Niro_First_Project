@@ -23,6 +23,12 @@ const BOB_SPEED: f32 = 3.0;
 const POP_SECONDS: f32 = 0.8;
 /// "+1"이 떠오르는 높이 (픽셀)
 const POP_RISE: f32 = 40.0;
+/// 몬스터가 떨어뜨린 코인: 그림 반지름, "+1"이 코인 오른쪽으로 비킨 거리, 처음 바닥선(코인 가운데에서 아래로), 떠오르는 높이.
+/// 머리 위 "도깨비가 쓰러졌어요" 글과 겹치지 않게 옆에서 조금만 떠오른다.
+const DROP_RADIUS: f32 = 14.0;
+const DROP_TEXT_RIGHT: f32 = 38.0;
+const DROP_TEXT_BELOW: f32 = 24.0;
+const DROP_RISE: f32 = 24.0;
 
 /// 금색 동그라미 코인 하나: 진한 금색 테두리 → 금색 → 안쪽 동그라미 → 반짝 하이라이트.
 /// `darkness`(0 낮 ~ 1 밤)가 크면 조금만 어두워지고 둘레가 은은히 빛난다.
@@ -67,6 +73,8 @@ pub fn draw_coins(coins: &Coins, darkness: f32, time: f32, view_x: f32) {
 pub struct CoinPops {
     /// (자리, 지난 시간)
     list: Vec<(Vec2, f32)>,
+    /// 몬스터가 떨어뜨린 코인: (떨어진 자리, 개수, 지난 시간). 맵 코인과 달리 코인 그림도 함께 그린다.
+    drops: Vec<(Vec2, u32, f32)>,
 }
 
 impl CoinPops {
@@ -98,12 +106,27 @@ impl CoinPops {
         }
     }
 
+    /// 몬스터가 `at`(쓰러진 몸 가운데)에 코인 `count`개를 떨어뜨렸다 (US-147).
+    pub fn spawn_drop(&mut self, at: Vec2, count: u32) {
+        self.drops.push((at, count, 0.0));
+    }
+
+    /// 지금 보이는 떨어진 코인의 자리와 개수 (시험용).
+    #[cfg(test)]
+    pub fn drops(&self) -> Vec<(Vec2, u32)> {
+        self.drops.iter().map(|(at, count, _)| (*at, *count)).collect()
+    }
+
     /// 진짜 흐른 시간 `dt`만큼 효과를 진행하고, 끝난 효과는 지운다.
     pub fn update(&mut self, dt: f32) {
         for (_, age) in &mut self.list {
             *age += dt;
         }
         self.list.retain(|(_, age)| *age < POP_SECONDS);
+        for (_, _, age) in &mut self.drops {
+            *age += dt;
+        }
+        self.drops.retain(|(_, _, age)| *age < POP_SECONDS);
     }
 
     pub fn draw(&self, text: &TextPainter, view_x: f32) {
@@ -111,14 +134,27 @@ impl CoinPops {
             let pos = vec2(near_view(view_x, pos.x), pos.y);
             let t = (age / POP_SECONDS).clamp(0.0, 1.0);
             let fade = 1.0 - t;
-            // 동그랗게 퍼지는 반짝이 8개
-            for i in 0..8 {
-                let a = i as f32 / 8.0 * std::f32::consts::TAU;
-                let p = pos + vec2(a.cos(), a.sin()) * (8.0 + 30.0 * t);
-                draw_circle(p.x, p.y, 3.5 * fade + 1.0, Color { a: fade, ..GOLD_INNER });
-            }
+            draw_sparkles(pos, t);
             text.centered("+1", pos.x, pos.y - 14.0 - POP_RISE * t, 30.0, Color { a: fade, ..POP_TEXT });
         }
+        for (at, count, age) in &self.drops {
+            let at = vec2(near_view(view_x, at.x), at.y);
+            let t = (age / POP_SECONDS).clamp(0.0, 1.0);
+            draw_sparkles(at, t);
+            draw_coin(at, DROP_RADIUS, 0.0, *age);
+            let fade = ((1.0 - t) * 3.0).min(1.0);
+            text.centered(&format!("+{count}"), at.x + DROP_TEXT_RIGHT, at.y + DROP_TEXT_BELOW - DROP_RISE * t, 30.0, Color { a: fade, ..POP_TEXT });
+        }
+    }
+}
+
+/// 동그랗게 퍼지는 반짝이 8개. `t`: 0 시작 ~ 1 끝.
+fn draw_sparkles(pos: Vec2, t: f32) {
+    let fade = 1.0 - t;
+    for i in 0..8 {
+        let a = i as f32 / 8.0 * std::f32::consts::TAU;
+        let p = pos + vec2(a.cos(), a.sin()) * (8.0 + 30.0 * t);
+        draw_circle(p.x, p.y, 3.5 * fade + 1.0, Color { a: fade, ..GOLD_INNER });
     }
 }
 

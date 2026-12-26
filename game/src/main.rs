@@ -159,6 +159,13 @@ fn settings_to_save(events: &[TutorialEvent], tutorial: &Tutorial, settings: &Se
     (over && after != *settings).then_some(after)
 }
 
+/// `?qa` 단축이 불러낸 일(도깨비 나타남)을 효과로 보여 준다.
+fn qa_show(event: Option<CombatEvent>, effects: &mut Effects) {
+    if let Some(event) = event {
+        effects.on_combat_near_boxes(event, &[]);
+    }
+}
+
 fn kind_index(kind: CharacterKind) -> usize {
     CharacterKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
 }
@@ -528,7 +535,7 @@ async fn main() {
                     if qa.open {
                         // QA 창: 칸을 누르면 그 단축을 하고 닫는다. 밖을 누르거나 Esc를 누르면 그냥 닫는다
                         if let Some(action) = menu.tap.and_then(view::qa::qa_tap_at) {
-                            view::qa::apply(game, action);
+                            qa_show(view::qa::apply(game, action), effects);
                         }
                         if menu.tap.is_some() || menu.back {
                             qa.open = false;
@@ -652,7 +659,7 @@ async fn main() {
                             // 시험용 단축: Shift+숫자 키 1~9·0, 또는 "QA" 표를 누르면 QA 창 (?qa일 때만)
                             if ended.is_none() {
                                 if let Some(action) = qa.key_action() {
-                                    view::qa::apply(game, action);
+                                    qa_show(view::qa::apply(game, action), effects);
                                 }
                                 if qa.badge_tapped(menu.tap.or(new_finger)) {
                                     qa.open = true;
@@ -714,7 +721,13 @@ async fn main() {
                                         screen.today_line = today_end_line(&play_timer, &settings);
                                     }
                                 }
-                                GameEvent::Combat(combat) => effects.on_combat_near_boxes(combat, &box_spots),
+                                GameEvent::Combat(combat) => {
+                                    // 도깨비 방망이 소리 (새 소리 없이 기존 "쿵"): 내리친 순간에 난다
+                                    if matches!(combat, CombatEvent::DokkaebiClubStruck { .. }) {
+                                        mixer.request_opt(Some(Sfx::HeavyThud));
+                                    }
+                                    effects.on_combat_near_boxes(combat, &box_spots)
+                                }
                                 GameEvent::NightStarted | GameEvent::DayStarted { .. } => {}
                                 GameEvent::MissFound { at } => effects.on_miss_found(at),
                                 GameEvent::WeaponPicked { kind } => effects.show_message(kind.picked_text()),

@@ -44,7 +44,7 @@ const JUMP_ZONE: Color = Color::new(1.0, 0.88, 0.35, 0.22);
 const JUMP_ZONE_USED: Color = Color::new(1.0, 0.88, 0.35, 0.5);
 const JUMP_ARROW: Color = Color::new(1.0, 0.92, 0.5, 0.9);
 /// 엄지를 대기 전 왼쪽 아래에 보이는 옅은 조이스틱: 자리, 진하기 (1 = 엄지를 댄 조이스틱)
-const JOYSTICK_HINT_CENTER: Vec2 = Vec2::new(150.0, 400.0);
+pub const JOYSTICK_HINT_CENTER: Vec2 = Vec2::new(150.0, 400.0);
 const JOYSTICK_HINT_FADE: f32 = 0.45;
 /// 뒤의 스켈레톤·상자·코인이 보이게 안쪽은 아주 옅게 (BUG-014). 버튼 자리는 흰 테두리로 알아본다.
 const BUTTON_FILL: Color = Color::new(0.10, 0.13, 0.32, 0.14);

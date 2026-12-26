@@ -21,6 +21,7 @@ use super::shop::{sell_price, Armor, BuyRow, CantBuy, CantSell, CantUse, Pocket,
 use super::weapon::{Weapon, WeaponEvent, Weapons};
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
+    DOKKAEBI_COIN_DROP, DOKKAEBI_QA_SPAWN_DISTANCE,
     CAVE_AWAY_Y, CAVE_ENTER_BUTTON_TEXT, CAVE_ENTRANCE_X, CAVE_EXIT_BUTTON_TEXT, CAVE_NAME, CAVE_OPEN_AT_NIGHT, CRAFTING_PAUSES_GAME,
     DAYS_TO_CLEAR, MATH_ITEMS_PER_QUESTION, MINE_BUTTON_TEXT, MINE_REACH, PLAYER_HEIGHT, PLAYER_SPAWN_X,
     PLAYER_WIDTH, GUN_REACH_MAX_FROM_FRONT, SCORE_PER_COIN, SCORE_PER_LEVEL_UP, SCORE_PER_MONSTER, WORKBENCH_BUTTON_TEXT, HEALTH_POTION_HEAL,
@@ -486,8 +487,11 @@ impl Game {
                         | CombatEvent::ZombieDefeated { .. }
                         | CombatEvent::SkeletonHit { .. }
                         | CombatEvent::SkeletonDefeated { .. }
+                        | CombatEvent::DokkaebiHit { .. }
+                        | CombatEvent::DokkaebiDefeated { .. }
                 )
             });
+            self.drop_dokkaebi_coins(&hits, events);
             events.extend(hits.into_iter().map(GameEvent::Combat));
             if !hit_a_monster {
                 self.attack_box(player_rect, events);
@@ -499,6 +503,7 @@ impl Game {
         // 동굴 안에 있는 동안 몬스터(상자 몬스터도)는 모두 멈춘다 (부모님 결정 2026-11-14, REVIEW-021 2번).
         if !self.in_cave {
             let happened = self.combat.update(dt, self.clock.is_night(), player_rect, &self.world);
+            self.drop_dokkaebi_coins(&happened, events);
             events.extend(happened.into_iter().map(GameEvent::Combat));
         }
         self.update_practice_monster(dt, player_rect);
@@ -1282,6 +1287,36 @@ impl Game {
         true
     }
 
+    /// 공격이나 독으로 쓰러진 도깨비마다 코인 `DOKKAEBI_COIN_DROP`개가 지갑에 들어온다 (US-147).
+    /// 코인은 주운 것으로 세어 점수와 코인 미션에도 든다. 떨어진 자리는 `DokkaebiCoinsDropped`로 알린다. 한꺼번에 쓰러뜨리기·시민 펑은 부르지 않는다 (경험치도 없다).
+    fn drop_dokkaebi_coins(&mut self, combat_events: &[CombatEvent], events: &mut Vec<GameEvent>) {
+        let mut coins = 0;
+        for event in combat_events {
+            if let CombatEvent::DokkaebiDefeated { at } = *event {
+                coins += DOKKAEBI_COIN_DROP;
+                events.push(GameEvent::Combat(CombatEvent::DokkaebiCoinsDropped { at, count: DOKKAEBI_COIN_DROP }));
+            }
+        }
+        if coins == 0 {
+            return;
+        }
+        self.wallet.add(coins);
+        self.coins.count_mission_reward(coins);
+        self.count_for_mission(MissionKind::Coins, coins);
+    }
+
+    /// 도깨비를 플레이어 앞 `DOKKAEBI_QA_SPAWN_DISTANCE` 떨어진 땅에 불러낸다 (`?qa` 전용, 몬스터 세계 US-153이 생기기 전).
+    /// 일반 플레이는 부르지 않으므로 도깨비가 나오지 않는다. 동굴 안이거나 판이 끝났거나 이미 가득이면 None이다.
+    pub fn spawn_dokkaebi_near_player(&mut self) -> Option<CombatEvent> {
+        if self.in_cave || self.is_over() {
+            return None;
+        }
+        let player = self.player.rect();
+        let forward = if self.player.facing == Facing::Left { -1.0 } else { 1.0 };
+        let wanted = self.world.wrap_x(player.center().x + forward * DOKKAEBI_QA_SPAWN_DISTANCE);
+        self.combat.spawn_dokkaebi(wanted, self.world.ground_y)
+    }
+
     /// 연습용 몬스터를 치운다 (있었으면 `Vanished`가 온다).
     fn remove_practice_monster(&mut self) {
         if let Some(monster) = self.practice.take() {
@@ -1373,6 +1408,93 @@ mod tests {
         assert_eq!(g.wallet.coins(), 0);
         assert_eq!(g.coins.list.len(), g.world.obstacles.len());
         assert!(g.coins.list.iter().all(|c| c.is_visible()));
+    }
+
+    #[test]
+    fn normal_play_has_no_dokkaebi_and_qa_can_call_one() {
+        for seed in 0..5u32 {
+            let mut g = Game::on_world(CharacterKind::Niro, seed, World::m1());
+            run(&mut g, no_input(), 600);
+            assert!(g.combat.dokkaebis.list.is_empty(), "시드 {seed}: 부르지 않으면 안 나온다");
+        }
+        let mut g = m1_game(CharacterKind::Niro);
+        let appeared = g.spawn_dokkaebi_near_player();
+        assert!(matches!(appeared, Some(CombatEvent::DokkaebiAppeared { .. })));
+        assert_eq!(g.combat.dokkaebis.list.len(), 1);
+        let dx = shortest_dx(g.player.rect().center().x, g.combat.dokkaebis.list[0].rect().center().x);
+        assert!((dx.abs() - DOKKAEBI_QA_SPAWN_DISTANCE).abs() < 1.0);
+    }
+
+    #[test]
+    fn defeating_dokkaebi_drops_coins_and_counts_score() {
+        let mut g = m1_game(CharacterKind::Niro);
+        let player = g.player.rect();
+        let x = player.center().x + 70.0;
+        g.combat.spawn_dokkaebi(x, g.world.ground_y);
+        g.player.facing = Facing::Right;
+        let coins_before = g.wallet.coins();
+        let score_before = g.score();
+        let attack = PlayerInput { attack_pressed: true, ..Default::default() };
+        let mut defeated = false;
+        for _ in 0..20 {
+            let events = g.update(&attack, FRAME);
+            defeated |= events.iter().any(|e| matches!(e, GameEvent::Combat(CombatEvent::DokkaebiDefeated { .. })));
+            if defeated {
+                break;
+            }
+            g.update(&no_input(), FRAME);
+        }
+        assert!(defeated, "맨손 몇 번에 쓰러진다");
+        assert_eq!(g.wallet.coins(), coins_before + DOKKAEBI_COIN_DROP);
+        assert!(g.score() >= score_before + DOKKAEBI_COIN_DROP * SCORE_PER_COIN + SCORE_PER_MONSTER);
+    }
+
+    /// 도깨비가 쓰러질 때까지 (많아야 `frames`번) 돌리고, 쓰러진 프레임의 이벤트를 돌려준다.
+    fn run_until_dokkaebi_falls(g: &mut Game, input: PlayerInput, frames: usize) -> Vec<GameEvent> {
+        for _ in 0..frames {
+            let events = g.update(&input, FRAME);
+            if events.iter().any(|e| matches!(e, GameEvent::Combat(CombatEvent::DokkaebiDefeated { .. }))) {
+                return events;
+            }
+        }
+        panic!("{frames}프레임 안에 도깨비가 쓰러져야 한다");
+    }
+
+    #[test]
+    fn dokkaebi_coins_tell_where_each_one_fell() {
+        let mut g = m1_game(CharacterKind::Niro);
+        let x = g.player.rect().center().x;
+        g.player.facing = Facing::Right;
+        // 두 마리를 한 번에 쓰러뜨려도 코인 자리는 도깨비마다 따로 온다
+        g.combat.spawn_dokkaebi(x + 60.0, g.world.ground_y);
+        g.combat.spawn_dokkaebi(x + 75.0, g.world.ground_y);
+        for dokkaebi in &mut g.combat.dokkaebis.list {
+            dokkaebi.hp = 1;
+        }
+        let events = run_until_dokkaebi_falls(&mut g, PlayerInput { attack_pressed: true, ..Default::default() }, 1);
+        let fell: Vec<Vec2> = events
+            .iter()
+            .filter_map(|e| if let GameEvent::Combat(CombatEvent::DokkaebiDefeated { at }) = e { Some(*at) } else { None })
+            .collect();
+        let dropped: Vec<(Vec2, u32)> = events
+            .iter()
+            .filter_map(|e| if let GameEvent::Combat(CombatEvent::DokkaebiCoinsDropped { at, count }) = e { Some((*at, *count)) } else { None })
+            .collect();
+        assert_eq!(fell.len(), 2);
+        assert_eq!(dropped, fell.iter().map(|at| (*at, DOKKAEBI_COIN_DROP)).collect::<Vec<_>>(), "쓰러진 자리마다 코인");
+        assert!(!events.iter().any(|e| matches!(e, GameEvent::CoinsPicked { .. })), "맵의 코인을 주운 것이 아니다");
+        assert_eq!(g.wallet.coins(), 2 * DOKKAEBI_COIN_DROP);
+    }
+
+    #[test]
+    fn dokkaebi_defeated_by_poison_drops_coins_too() {
+        let mut g = m1_game(CharacterKind::Niro);
+        let x = g.player.rect().center().x + DOKKAEBI_QA_SPAWN_DISTANCE;
+        g.combat.spawn_dokkaebi(x, g.world.ground_y);
+        let at = g.combat.dokkaebis.list[0].rect().center();
+        assert_eq!(g.combat.spray_poison(at), 1);
+        run_until_dokkaebi_falls(&mut g, no_input(), 3000);
+        assert_eq!(g.wallet.coins(), DOKKAEBI_COIN_DROP);
     }
 
     #[test]

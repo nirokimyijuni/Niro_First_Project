@@ -10,6 +10,7 @@ use crate::config::DAYS_TO_CLEAR;
 use crate::logic::english::EnglishQuestionMaker;
 use crate::logic::math::{MathQuestionMaker, MathQuiz};
 use crate::logic::puzzle::{PuzzleKind, PuzzleQuestionMaker};
+use crate::logic::combat::CombatEvent;
 use crate::logic::boxes::{BoxMonster, Surprise, SurpriseDice};
 use crate::logic::game::Game;
 use crate::logic::gathering::Material;
@@ -59,11 +60,13 @@ pub enum QaAction {
     QuizShapes,
     /// 문제 종류를 원래대로 (수학 : 영어 : 새 문제 섞기)
     QuizNormal,
+    /// 플레이어 앞에 도깨비 하나를 불러낸다 (US-147). 표를 눌러서만 (숫자 키 없음).
+    Dokkaebi,
 }
 
 impl QaAction {
     /// 숫자 키 순서 (1~9, 0)
-    pub const ALL: [QaAction; 16] = [
+    pub const ALL: [QaAction; 17] = [
         QaAction::Coins,
         QaAction::Materials,
         QaAction::Items,
@@ -80,6 +83,7 @@ impl QaAction {
         QaAction::QuizCups,
         QaAction::QuizShapes,
         QaAction::QuizNormal,
+        QaAction::Dokkaebi,
     ];
 
     pub fn label(self) -> &'static str {
@@ -100,6 +104,7 @@ impl QaAction {
             QaAction::QuizCups => "퀴즈: 컵 물",
             QaAction::QuizShapes => "퀴즈: 넓이 모양",
             QaAction::QuizNormal => "퀴즈 섞기 원래대로",
+            QaAction::Dokkaebi => "도깨비 불러내기",
         }
     }
 
@@ -174,7 +179,8 @@ impl Qa {
 }
 
 /// 단축 하나를 게임에 적용한다. 상태만 바꾸고 규칙(쓰기·사기·싸움)은 그대로 logic이 한다.
-pub fn apply(game: &mut Game, action: QaAction) {
+/// 불러낸 도깨비의 `DokkaebiAppeared`처럼 효과로 보여 줄 일이 생기면 그 이벤트를 돌려준다 (없으면 None).
+pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
     match action {
         QaAction::Coins => {
             let have = game.wallet.coins();
@@ -247,12 +253,14 @@ pub fn apply(game: &mut Game, action: QaAction) {
         QaAction::BoxMonsterNext => set_next_surprise(game, Surprise::Monster),
         QaAction::BoxItemNext => set_next_surprise(game, Surprise::Item),
         QaAction::QuizNormal => game.math = MathQuiz::new(next_quiz_seed()),
+        QaAction::Dokkaebi => return game.spawn_dokkaebi_near_player(),
         quiz => {
             if let Some(kind) = quiz.quiz_kind() {
                 open_puzzle(game, kind);
             }
         }
     }
+    None
 }
 
 fn next_quiz_seed() -> u32 {
@@ -455,6 +463,18 @@ mod tests {
         assert_eq!(g.weapons.held(), Weapon::Axe);
         let body = g.player.rect();
         assert!(g.boxes.list.iter().any(|b| b.is_standing() && b.rect.x >= body.right() && b.rect.x - body.right() < 20.0));
+    }
+
+    #[test]
+    fn dokkaebi_cell_calls_one_dokkaebi_in_front_and_reports_it() {
+        let mut g = game();
+        assert!(g.combat.dokkaebis.list.is_empty(), "처음에는 도깨비가 없다");
+        let event = apply(&mut g, QaAction::Dokkaebi);
+        assert!(matches!(event, Some(CombatEvent::DokkaebiAppeared { .. })));
+        assert_eq!(g.combat.dokkaebis.list.len(), 1);
+        assert!(QaAction::Dokkaebi.key().is_none(), "숫자 키 없이 표만");
+        assert!(QaAction::ALL.contains(&QaAction::Dokkaebi) && QaAction::Dokkaebi.label().contains("도깨비"));
+        assert!(apply(&mut g, QaAction::Coins).is_none(), "다른 칸은 이벤트가 없다");
     }
 
     #[test]

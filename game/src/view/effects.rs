@@ -15,13 +15,14 @@ use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
 use crate::config::{
     CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, ENDER_FRUIT_EATEN_TEXT, MISS_FOUND_TEXT, POISON_RANGE,
-    SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
+    DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
 use crate::logic::combat::{attack_box, attack_box_with_range, CombatEvent};
 use crate::logic::player::Facing;
 use crate::logic::practice::PracticeEvent;
 use crate::logic::weapon::{Weapon, WeaponEvent};
+use crate::logic::world::shortest_dx;
 use macroquad::prelude::*;
 use std::f32::consts::TAU;
 
@@ -36,6 +37,9 @@ const MESSAGE_SECONDS: f32 = 2.2;
 const CHEER_SECONDS: f32 = 1.0;
 const SMOKE_SECONDS: f32 = 0.6;
 const ZOMBIE_CALL_SECONDS: f32 = 2.0;
+/// 도깨비 첫 인사 말풍선이 보이는 시간, 방망이 휘두르기 효과가 보이는 시간 (US-147)
+const DOKKAEBI_CALL_SECONDS: f32 = 2.2;
+const CLUB_SWING_SECONDS: f32 = 0.3;
 const POISON_CLOUD_SECONDS: f32 = 1.4;
 const HEARTS_SECONDS: f32 = 1.2;
 /// 준 체력 칸이 줄어드는 시간
@@ -76,6 +80,12 @@ const BUBBLE_TAIL: f32 = 9.0;
 const CHEER_ABOVE: f32 = 48.0;
 /// "얍얍 공격하라" 말풍선 아래 끝 y. 폰의 바꾸기 버튼(y 240~)과 정보판(y ~182) 사이다.
 const ZOMBIE_CALL_Y: f32 = 232.0;
+/// 도깨비 말풍선 꼬리 끝 y. 머리 위이면서 폰의 쉬는 조이스틱(위 끝 315)보다 위 (BUG-045),
+/// "얍얍 공격하라" 말풍선보다는 아래다.
+const DOKKAEBI_CALL_Y: f32 = 312.0;
+/// 도깨비가 말풍선 자리에서 가로로 이만큼 안에서 쓰러지면 말풍선을 치운다 (BUG-044).
+/// 말풍선과 "도깨비가 쓰러졌어요" 글이 겹칠 수 있는 거리(두 폭의 절반씩)이고, 말하는 동안 걷는 거리(약 80)보다 넉넉하다.
+const DOKKAEBI_CALL_CLEAR_DISTANCE: f32 = 260.0;
 /// 휘두를 때 손에 보이는 칼·도끼 크기
 const SWING_WEAPON_SIZE: f32 = 46.0;
 /// 칼·도끼 그림은 끝이 45도 위를 향해 있다
@@ -129,12 +139,17 @@ enum BurstKind {
     Vroom,
     /// 쿵: 땅에서 물결 고리가 퍼진다 (US-081/082)
     SlamWave,
+    /// 도깨비가 쓰러짐: 별이 퍼지고 "도깨비가 쓰러졌어요" (US-147)
+    DokkaebiDefeated,
+    /// 도깨비 방망이를 내리친 순간: 동그란 바람 고리 (US-147)
+    ClubSwing,
 }
 
 impl BurstKind {
     fn seconds(self) -> f32 {
         match self {
-            BurstKind::Defeated | BurstKind::Popped | BurstKind::Found => BURST_SECONDS,
+            BurstKind::Defeated | BurstKind::DokkaebiDefeated | BurstKind::Popped | BurstKind::Found => BURST_SECONDS,
+            BurstKind::ClubSwing => CLUB_SWING_SECONDS,
             BurstKind::Spark => SPARK_SECONDS,
             BurstKind::Cheer => CHEER_SECONDS,
             BurstKind::Smoke => SMOKE_SECONDS,
@@ -168,6 +183,8 @@ pub struct Effects {
     message: Option<(&'static str, f32)>,
     /// 좀비가 나온 맵 x와 지난 시간. 칸이 하나라 새 좀비가 나오면 바뀌어서 말풍선이 겹치지 않는다.
     zombie_call: Option<(f32, f32)>,
+    /// 도깨비가 나온 맵 x와 지난 시간 (첫 인사 말풍선). 좀비 말풍선과 같은 방식.
+    dokkaebi_call: Option<(f32, f32)>,
     /// 일반 시민마다 (지난 프레임에 걷고 있었는지, 이번 멈춤에 말을 하는지)
     citizen_talk: Vec<(bool, bool)>,
     /// 지금까지 멈춘 횟수. 말할지 뽑는 번호로 쓴다.
@@ -262,6 +279,21 @@ impl Effects {
             CombatEvent::SkeletonHandHit { at } => self.burst(BurstKind::Hand, at),
             CombatEvent::SkeletonDodged { at } => self.burst(BurstKind::Cheer, at),
             CombatEvent::CitizenDefeated { at } => self.burst(BurstKind::Smoke, at),
+            CombatEvent::DokkaebiDefeated { at } => {
+                self.dokkaebi_call = self.dokkaebi_call.filter(|(x, _)| shortest_dx(*x, at.x).abs() > DOKKAEBI_CALL_CLEAR_DISTANCE);
+                self.burst(BurstKind::DokkaebiDefeated, at);
+            }
+            CombatEvent::DokkaebiCoinsDropped { at, count } => self.pops.spawn_drop(at, count),
+            CombatEvent::DokkaebiAppeared { at } => {
+                self.dokkaebi_call = Some((at.x, 0.0));
+                self.burst(BurstKind::Smoke, at);
+            }
+            CombatEvent::DokkaebiClubStruck { at, hit_player } => {
+                self.burst(BurstKind::ClubSwing, at);
+                if hit_player {
+                    self.burst(BurstKind::Spark, at);
+                }
+            }
             // 벽 안쪽에서는 화면 안에 나올 수 있어서 연기와 함께 나타난다
             CombatEvent::ZombieAppeared { at } => {
                 self.zombie_call = Some((at.x, 0.0));
@@ -321,6 +353,7 @@ impl Effects {
         self.level_up_age = self.level_up_age.map(|age| age + dt).filter(|age| *age < LEVEL_UP_SECONDS);
         self.message = self.message.map(|(message, age)| (message, age + dt)).filter(|(_, age)| *age < MESSAGE_SECONDS);
         self.zombie_call = self.zombie_call.map(|(x, age)| (x, age + dt)).filter(|(_, age)| *age < ZOMBIE_CALL_SECONDS);
+        self.dokkaebi_call = self.dokkaebi_call.map(|(x, age)| (x, age + dt)).filter(|(_, age)| *age < DOKKAEBI_CALL_SECONDS);
         if let Some((_, age)) = self.slam.as_mut() {
             *age += dt;
         }
@@ -430,6 +463,11 @@ impl Effects {
                     let words = defeated_words_rect(text, burst.at.x - camera_left, burst.at.y);
                     draw_burst(text, burst, !keep_words_off.iter().any(|r| r.overlaps(&words)));
                 }
+                BurstKind::DokkaebiDefeated => {
+                    let words = dokkaebi_words_rect(text, burst.at.x - camera_left, burst.at.y);
+                    draw_burst(text, burst, !keep_words_off.iter().any(|r| r.overlaps(&words)));
+                }
+                BurstKind::ClubSwing => draw_club_swing(burst),
                 BurstKind::Popped | BurstKind::Found => draw_burst(text, burst, true),
                 BurstKind::Cheer => draw_bubble(text, SKELETON_DODGE_TEXT, burst.at.x, burst.at.y - CHEER_ABOVE, camera_left, 1.0 - burst.age / CHEER_SECONDS),
                 BurstKind::Smoke => draw_smoke(burst),
@@ -447,6 +485,10 @@ impl Effects {
             // 화면 밖 x라도 `draw_bubble`이 그쪽 가장자리로 당긴다
             let fade = ((1.0 - age / ZOMBIE_CALL_SECONDS) * 3.0).min(1.0);
             draw_bubble(text, ZOMBIE_APPEAR_TEXT, near_view(view_x, x), ZOMBIE_CALL_Y, camera_left, fade);
+        }
+        if let Some((x, age)) = self.dokkaebi_call {
+            let fade = ((1.0 - age / DOKKAEBI_CALL_SECONDS) * 3.0).min(1.0);
+            draw_bubble(text, DOKKAEBI_HELLO_TEXT, near_view(view_x, x), DOKKAEBI_CALL_Y, camera_left, fade);
         }
     }
 
@@ -714,6 +756,16 @@ fn draw_spark(burst: &Burst) {
     draw_star(burst.at, 9.0 * (1.0 - t) + 2.0, t * 3.0, Color { a: 1.0 - t, ..STAR });
 }
 
+/// 도깨비 방망이 휘두르기: 내리친 자리에서 동그란 바람 고리 둘이 커지며 옅어진다. 피도 번쩍임도 없다.
+fn draw_club_swing(burst: &Burst) {
+    let t = (burst.age / CLUB_SWING_SECONDS).clamp(0.0, 1.0);
+    let fade = 1.0 - t;
+    for (i, ring) in [0.0_f32, 0.35].into_iter().enumerate() {
+        let grow = (t - ring).max(0.0);
+        draw_circle_lines(burst.at.x, burst.at.y, 10.0 + 44.0 * grow, 4.0 - i as f32, Color { a: SPARK.a * fade, ..SPARK });
+    }
+}
+
 /// 스켈레톤 손: 몸에서 플레이어 쪽으로 쑥 나가고, 닿으면 별이 튄다. 손가락 세 개 달린 뼈 손.
 fn draw_hand(burst: &Burst, target: Vec2) {
     let t = burst.age / HAND_SECONDS;
@@ -766,6 +818,11 @@ fn defeated_words_rect(text: &TextPainter, screen_x: f32, y: f32) -> Rect {
     words_span(screen_x, y, text.width("쓰러졌어요", DEFEATED_SIZE))
 }
 
+/// "도깨비가 쓰러졌어요"가 떠오르며 지나가는 칸 전체 (`defeated_words_rect`와 같은 방식).
+fn dokkaebi_words_rect(text: &TextPainter, screen_x: f32, y: f32) -> Rect {
+    words_span(screen_x, y, text.width(DOKKAEBI_DEFEATED_TEXT, DEFEATED_SIZE))
+}
+
 fn words_span(screen_x: f32, y: f32, width: f32) -> Rect {
     let top = defeated_baseline(y, BURST_SECONDS) - DEFEATED_SIZE * TEXT_ABOVE;
     let bottom = defeated_baseline(y, 0.0) + DEFEATED_SIZE * TEXT_BELOW;
@@ -795,6 +852,7 @@ fn draw_burst(text: &TextPainter, burst: &Burst, words: bool) {
     let rise = DEFEATED_RISE * t;
     match burst.kind {
         BurstKind::Defeated => text.centered("쓰러졌어요", burst.at.x, defeated_baseline(burst.at.y, burst.age), DEFEATED_SIZE, Color { a: fade, ..WHITE }),
+        BurstKind::DokkaebiDefeated => text.centered(DOKKAEBI_DEFEATED_TEXT, burst.at.x, defeated_baseline(burst.at.y, burst.age), DEFEATED_SIZE, Color { a: fade, ..WHITE }),
         BurstKind::Popped => text.centered(CITIZEN_POP_TEXT, burst.at.x, burst.at.y - 30.0 - rise, 48.0, Color { a: fade, ..POP_TEXT }),
         _ => {}
     }
@@ -856,6 +914,62 @@ mod tests {
         assert!(e.bursts.is_empty());
         e.update(HEART_SPARKLE_SECONDS);
         assert_eq!(e.heart_sparkle(), 0.0);
+    }
+
+    #[test]
+    fn dokkaebi_events_show_hello_club_swing_and_defeated_words_then_go_away() {
+        let mut e = Effects::new();
+        e.on_combat(CombatEvent::DokkaebiAppeared { at: vec2(400.0, 300.0) });
+        assert_eq!(e.dokkaebi_call, Some((400.0, 0.0)), "첫 인사 말풍선");
+        assert_eq!(e.zombie_call, None, "좀비 말풍선과 따로");
+        e.on_combat(CombatEvent::DokkaebiClubStruck { at: vec2(450.0, 300.0), hit_player: false });
+        assert!(e.bursts.iter().any(|b| b.kind == BurstKind::ClubSwing));
+        assert!(!e.bursts.iter().any(|b| b.kind == BurstKind::Spark), "안 맞았으면 번쩍임 없이 휘두르기만");
+        e.on_combat(CombatEvent::DokkaebiClubStruck { at: vec2(450.0, 300.0), hit_player: true });
+        assert!(e.bursts.iter().any(|b| b.kind == BurstKind::Spark), "맞았으면 작은 번쩍");
+        e.on_combat(CombatEvent::DokkaebiHit { at: vec2(400.0, 300.0), hp_left: 1 });
+        e.on_combat(CombatEvent::DokkaebiDefeated { at: vec2(400.0, 300.0) });
+        assert!(e.bursts.iter().any(|b| b.kind == BurstKind::DokkaebiDefeated), "쓰러짐 효과");
+        e.update(DOKKAEBI_CALL_SECONDS.max(BURST_SECONDS) + 0.1);
+        assert!(e.bursts.is_empty() && e.dokkaebi_call.is_none(), "시간이 지나면 모두 사라진다");
+    }
+
+    #[test]
+    fn dokkaebi_coin_pops_where_it_fell_then_goes_away() {
+        let mut e = Effects::new();
+        let at = vec2(700.0, 404.0);
+        e.on_combat(CombatEvent::DokkaebiCoinsDropped { at, count: 1 });
+        assert_eq!(e.pops.drops(), vec![(at, 1)], "쓰러진 자리에 코인 하나");
+        e.update(BURST_SECONDS + 0.1);
+        assert!(e.pops.drops().is_empty(), "잠깐 뒤 사라진다");
+    }
+
+    #[test]
+    fn defeated_dokkaebi_takes_its_hello_bubble_away() {
+        let mut e = Effects::new();
+        e.on_combat(CombatEvent::DokkaebiAppeared { at: vec2(400.0, 404.0) });
+        e.on_combat(CombatEvent::DokkaebiHit { at: vec2(380.0, 404.0), hp_left: 1 });
+        assert!(e.dokkaebi_call.is_some(), "맞기만 하면 말풍선은 그대로");
+        // 말하는 동안 조금 걸어온 뒤 쓰러진다 (BUG-044)
+        e.on_combat(CombatEvent::DokkaebiDefeated { at: vec2(330.0, 404.0) });
+        assert_eq!(e.dokkaebi_call, None, "\"도깨비가 쓰러졌어요\"를 가리지 않는다");
+    }
+
+    #[test]
+    fn hello_bubble_stays_when_a_far_dokkaebi_falls() {
+        let mut e = Effects::new();
+        e.on_combat(CombatEvent::DokkaebiAppeared { at: vec2(400.0, 404.0) });
+        e.on_combat(CombatEvent::DokkaebiDefeated { at: vec2(900.0, 404.0) });
+        assert!(e.dokkaebi_call.is_some(), "멀리 있는 다른 도깨비의 말풍선은 남는다");
+    }
+
+    #[test]
+    fn hello_bubble_is_above_the_resting_joystick() {
+        // BUG-045: 엄지를 대기 전 조이스틱 자리와 겹치지 않는다. 위로는 "얍얍 공격하라" 말풍선과도 안 겹친다.
+        let (top, bottom) = (DOKKAEBI_CALL_Y - BUBBLE_TAIL - BUBBLE_HEIGHT, DOKKAEBI_CALL_Y);
+        let joystick_top = crate::view::touch::JOYSTICK_HINT_CENTER.y - crate::view::touch::JOYSTICK_RADIUS;
+        assert!(bottom <= joystick_top, "{bottom} <= {joystick_top}");
+        assert!(top >= ZOMBIE_CALL_Y, "{top}");
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! 화면(로건)이 그걸 보고 "쓰러졌어요", "펑!" 같은 표시와 소리를 낸다.
 
 use super::boxes::BoxMonster;
+use super::dokkaebi::{Dokkaebi, Dokkaebis};
 use super::monster::{pick_left_side, spawn_x_on_side, SeededRandom, Zombie, Zombies};
 use super::player::Facing;
 use super::skeleton::{ProjectileKind, Skeleton, SkeletonStage, Skeletons};
@@ -11,7 +12,7 @@ use super::world::{nearest_copy, really_overlaps, shortest_dx, World};
 use crate::config::{
     BOX_MONSTER_WAIT_SECONDS, CITIZEN_BLAST_DAMAGE, CITIZEN_BLAST_RANGE, EXPERIENCE_PER_DEFEAT, EXPERIENCE_PER_LEVEL, FORGET_DISTANCE,
     HOUSE_DOOR_REACH, MONSTERS_PER_SPAWN, MONSTERS_PER_SPAWN_MORE_EVERY_DAYS, MONSTERS_PER_SPAWN_MOST, MONSTER_MAX_MORE_PER_DAY,
-    COMBAT_STEP_LIMIT, MONSTER_MAX_MOST, MONSTER_MAX_ON_SCREEN, PHYSICS_STEP_SECONDS,
+    COMBAT_STEP_LIMIT, DOKKAEBI_CLUB_ATTACK, DOKKAEBI_HORN_ATTACK, DOKKAEBI_MAX_ON_SCREEN, DOKKAEBI_WIDTH, MONSTER_MAX_MOST, MONSTER_MAX_ON_SCREEN, PHYSICS_STEP_SECONDS,
     PLAYER_ATTACK_RANGE, PLAYER_HP_PER_LEVEL, POISON_DAMAGE, POISON_RANGE, PLAYER_HURT_INVINCIBLE_SECONDS, PLAYER_START_HP, SCREEN_WIDTH,
     SKELETON_SPAWN_CHANCE, SKELETON_WIDTH, SPAWN_SECONDS_SHORTER_PER_DAY, SPAWN_SECONDS_SHORTEST, ZOMBIE_ATTACK, ZOMBIE_FLOAT_CHANCE, ZOMBIE_MAX_ON_SCREEN,
     ZOMBIE_SPAWN_SECONDS, ZOMBIE_WIDTH,
@@ -37,6 +38,18 @@ pub enum CombatEvent {
     SkeletonDefeated { at: Vec2 },
     /// 튕겨 오는 공격을 피해 스켈레톤이 뛰어올랐다.
     SkeletonDodged { at: Vec2 },
+    /// 도깨비가 나타났다 (몬스터 세계나 `?qa`에서 불러냈을 때만).
+    DokkaebiAppeared { at: Vec2 },
+    /// 공격이 맞았고 도깨비는 아직 서 있다.
+    DokkaebiHit { at: Vec2, hp_left: u32 },
+    /// 도깨비가 쓰러졌다 ("도깨비가 쓰러졌어요"). 경험치를 주고, 코인은 `Game`이 떨어뜨린다.
+    DokkaebiDefeated { at: Vec2 },
+    /// 쓰러진 도깨비가 코인 `count`개를 떨어뜨렸고 이미 지갑에 들어왔다. `at`은 쓰러진 자리 (몸 가운데).
+    /// 도깨비마다 하나씩 온다. 맵의 코인을 주운 `GameEvent::CoinsPicked`는 함께 오지 않는다.
+    DokkaebiCoinsDropped { at: Vec2, count: u32 },
+    /// 도깨비가 방망이를 내리쳤다. `at`은 방망이가 닿는 자리, 플레이어에게 닿았으면 `hit_player`
+    /// (맞았어도 무적 시간이면 체력은 안 준다). 바로 뒤에 맞았을 때만 `PlayerHurt`가 온다.
+    DokkaebiClubStruck { at: Vec2, hit_player: bool },
     /// 폭발 시민이 공격에 맞아 쓰러졌다. 펑도 경험치도 없다.
     CitizenDefeated { at: Vec2 },
     /// 절반 스켈레톤의 손이 플레이어에게 맞았다. 바로 뒤에 `PlayerHurt`가 온다.
@@ -210,6 +223,8 @@ pub struct Combat {
     pub health: PlayerHealth,
     pub zombies: Zombies,
     pub skeletons: Skeletons,
+    /// 도깨비 (US-147). 밤 몬스터 규칙으로는 나오지 않고 `spawn_dokkaebi`로만 나온다. 일반 몬스터 마릿수에 들지 않는다.
+    pub dokkaebis: Dokkaebis,
     /// 플레이어 레벨이자 몬스터 레벨 (D3: 같이 오른다). 1부터.
     pub level: u32,
     /// 지금 레벨에서 모은 경험치. `EXPERIENCE_PER_LEVEL`이 되면 레벨이 오르고 0으로 돌아간다.
@@ -235,6 +250,7 @@ impl Combat {
             health: PlayerHealth::new(),
             zombies: Zombies::new(),
             skeletons: Skeletons::new(),
+            dokkaebis: Dokkaebis::new(),
             level: 1,
             experience: 0,
             monsters_defeated: 0,
@@ -283,6 +299,7 @@ impl Combat {
             self.defeat_skeletons_touching(player_rect, &mut events);
             self.get_hurt_by_touching_zombie(player_rect, &mut events);
             self.get_hurt_by_skeletons(player_rect, &mut events);
+            self.step_dokkaebis(step, player_rect, world, &mut events);
             time_left -= step;
         }
         self.forget_far_monsters(player_rect.center().x);
@@ -293,6 +310,7 @@ impl Combat {
     fn forget_far_monsters(&mut self, player_x: f32) {
         self.zombies.list.retain(|z| shortest_dx(player_x, z.rect().center().x).abs() <= FORGET_DISTANCE);
         self.skeletons.forget_far_away(player_x);
+        self.dokkaebis.forget_far_away(player_x);
     }
 
     /// 공격 버튼을 "새로" 눌렀을 때 한 번 부른다. `range` 안의 몬스터가 모두 체력 `attack`씩 줄어든다.
@@ -326,6 +344,20 @@ impl Combat {
             }
             skeleton.hp > 0
         });
+        self.dokkaebis.list.retain_mut(|dokkaebi| {
+            let body = dokkaebi.rect();
+            if !is_reached(player_rect, facing, range, body) {
+                return true;
+            }
+            dokkaebi.take_hit(attack);
+            if dokkaebi.hp == 0 {
+                events.push(CombatEvent::DokkaebiDefeated { at: body.center() });
+                defeated += 1;
+                return false;
+            }
+            events.push(CombatEvent::DokkaebiHit { at: body.center(), hp_left: dokkaebi.hp });
+            true
+        });
         self.gain_experience(defeated, &mut events);
         events
     }
@@ -334,6 +366,7 @@ impl Combat {
     pub fn any_monster_touches(&self, area: Rect) -> bool {
         self.zombies.list.iter().any(|z| really_overlaps(z.rect(), area))
             || self.skeletons.list.iter().any(|s| really_overlaps(s.rect(), area))
+            || self.dokkaebis.list.iter().any(|d| really_overlaps(d.rect(), area))
     }
 
     /// 시민이 `at`에서 펑 터진다: 가까운 플레이어는 체력이 줄고, 가까운 몬스터는 쓰러진다.
@@ -358,6 +391,13 @@ impl Combat {
             }
             !near
         });
+        self.dokkaebis.list.retain(|dokkaebi| {
+            let near = is_near(dokkaebi.rect());
+            if near {
+                events.push(CombatEvent::DokkaebiDefeated { at: dokkaebi.rect().center() });
+            }
+            !near
+        });
         events
     }
 
@@ -372,6 +412,10 @@ impl Combat {
         }
         for skeleton in self.skeletons.list.iter_mut().filter(|s| is_near(s.rect())) {
             skeleton.poison.start();
+            count += 1;
+        }
+        for dokkaebi in self.dokkaebis.list.iter_mut().filter(|d| is_near(d.rect())) {
+            dokkaebi.poison.start();
             count += 1;
         }
         count
@@ -404,6 +448,20 @@ impl Combat {
             }
             skeleton.hp > 0
         });
+        self.dokkaebis.list.retain_mut(|dokkaebi| {
+            if !dokkaebi.poison.tick(step) {
+                return true;
+            }
+            dokkaebi.take_hit(POISON_DAMAGE);
+            let at = dokkaebi.rect().center();
+            if dokkaebi.hp == 0 {
+                events.push(CombatEvent::DokkaebiDefeated { at });
+                defeated += 1;
+                return false;
+            }
+            events.push(CombatEvent::DokkaebiHit { at, hp_left: dokkaebi.hp });
+            true
+        });
         self.gain_experience(defeated, events);
     }
 
@@ -427,6 +485,13 @@ impl Combat {
             }
             !hit
         });
+        self.dokkaebis.list.retain(|dokkaebi| {
+            let hit = on_screen(dokkaebi.rect());
+            if hit {
+                events.push(CombatEvent::DokkaebiDefeated { at: dokkaebi.rect().center() });
+            }
+            !hit
+        });
         events
     }
 
@@ -440,9 +505,39 @@ impl Combat {
         self.monster_bodies().filter(|body| is_body_on_screen(*body, screen_left)).count()
     }
 
-    /// 좀비와 스켈레톤의 몸 상자.
+    /// 좀비, 스켈레톤, 도깨비의 몸 상자.
     fn monster_bodies(&self) -> impl Iterator<Item = Rect> + '_ {
-        self.zombies.list.iter().map(|z| z.rect()).chain(self.skeletons.list.iter().map(|s| s.rect()))
+        self.zombies
+            .list
+            .iter()
+            .map(|z| z.rect())
+            .chain(self.skeletons.list.iter().map(|s| s.rect()))
+            .chain(self.dokkaebis.list.iter().map(|d| d.rect()))
+    }
+
+    /// 도깨비 하나를 땅 위 가운데가 `center_x`인 곳에 불러낸다 (몬스터 세계 US-153, `?qa`). 밤 몬스터 규칙은 이걸 부르지 않는다.
+    /// 쓰러졌거나 이미 `DOKKAEBI_MAX_ON_SCREEN`마리 있으면 None. 일반 몬스터 마릿수에는 들지 않는다.
+    pub fn spawn_dokkaebi(&mut self, center_x: f32, ground_y: f32) -> Option<CombatEvent> {
+        if self.health.is_down() || self.dokkaebis.list.len() >= DOKKAEBI_MAX_ON_SCREEN {
+            return None;
+        }
+        let dokkaebi = Dokkaebi::new_on_day(self.day_number, center_x - DOKKAEBI_WIDTH / 2.0, ground_y);
+        let at = dokkaebi.rect().center();
+        self.dokkaebis.list.push(dokkaebi);
+        Some(CombatEvent::DokkaebiAppeared { at })
+    }
+
+    /// 도깨비를 움직이고, 방망이에 맞았으면 `DOKKAEBI_CLUB_ATTACK`만큼 줄인다. 뿔에 닿는 건 `DOKKAEBI_HORN_ATTACK`(0)이라 아무 일이 없다.
+    fn step_dokkaebis(&mut self, step: f32, player_rect: Rect, world: &World, events: &mut Vec<CombatEvent>) {
+        if self.dokkaebis.list.is_empty() {
+            return;
+        }
+        if self.dokkaebis.step(step, player_rect, world, events) {
+            self.hurt_player(DOKKAEBI_CLUB_ATTACK, events);
+        }
+        if DOKKAEBI_HORN_ATTACK != 0 && self.dokkaebis.any_horn_touches(player_rect) {
+            self.hurt_player(DOKKAEBI_HORN_ATTACK, events);
+        }
     }
 
     /// 한꺼번에 쓰러뜨린 점수 (D80): "해치운 몬스터 수"에 `points`를 한 번 더한다. 경험치·레벨은 그대로다.

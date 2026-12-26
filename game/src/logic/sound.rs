@@ -324,11 +324,15 @@ pub fn sfx_for_swing(weapon: Weapon) -> Sfx {
 
 pub fn sfx_for_combat_event(event: &CombatEvent) -> Option<Sfx> {
     match event {
-        CombatEvent::ZombieHit { .. } | CombatEvent::SkeletonHit { .. } | CombatEvent::CitizenDefeated { .. } => Some(Sfx::Hit),
-        CombatEvent::ZombieDefeated { .. } | CombatEvent::SkeletonDefeated { .. } => Some(Sfx::MonsterDefeated),
+        CombatEvent::ZombieHit { .. }
+        | CombatEvent::SkeletonHit { .. }
+        | CombatEvent::DokkaebiHit { .. }
+        | CombatEvent::CitizenDefeated { .. } => Some(Sfx::Hit),
+        CombatEvent::ZombieDefeated { .. } | CombatEvent::SkeletonDefeated { .. } | CombatEvent::DokkaebiDefeated { .. } => Some(Sfx::MonsterDefeated),
         // 날아오른 좀비가 터지는 "펑"은 풍선 같은 뽕으로 (큰 폭발음 아님)
         CombatEvent::ZombiePopped { .. } => Some(Sfx::CitizenPop),
         CombatEvent::ProjectileFired { kind: ProjectileKind::Arrow | ProjectileKind::Bullet, .. } => Some(Sfx::ArrowShot),
+        CombatEvent::DokkaebiCoinsDropped { .. } => Some(Sfx::CoinPickup),
         CombatEvent::LevelUp { .. } => Some(Sfx::LevelUp),
         // 무적 5초 동안은 게임이 이 이벤트를 다시 보내지 않는다
         CombatEvent::PlayerHurt { .. } => Some(Sfx::PlayerHit),
@@ -337,6 +341,8 @@ pub fn sfx_for_combat_event(event: &CombatEvent) -> Option<Sfx> {
         | CombatEvent::SkeletonAppeared { .. }
         | CombatEvent::SkeletonDodged { .. }
         | CombatEvent::SkeletonHandHit { .. }
+        | CombatEvent::DokkaebiAppeared { .. }
+        | CombatEvent::DokkaebiClubStruck { .. } // 방망이 소리는 로건이 정한다
         | CombatEvent::ProjectileBounced { .. }
         | CombatEvent::HealthRefilled => None,
     }
@@ -877,6 +883,7 @@ mod tests {
         assert_eq!(sfx_for_combat_event(&SkeletonDefeated { at: AT }), Some(Sfx::MonsterDefeated));
         assert_eq!(sfx_for_combat_event(&ZombiePopped { at: AT }), Some(Sfx::CitizenPop));
         assert_eq!(sfx_for_combat_event(&ProjectileFired { at: AT, kind: ProjectileKind::Arrow }), Some(Sfx::ArrowShot));
+        assert_eq!(sfx_for_combat_event(&DokkaebiCoinsDropped { at: AT, count: 1 }), Some(Sfx::CoinPickup));
         assert_eq!(sfx_for_combat_event(&LevelUp { level: 2 }), Some(Sfx::LevelUp));
         assert_eq!(sfx_for_combat_event(&PlayerHurt { amount: 2, hp_left: 5 }), Some(Sfx::PlayerHit));
         assert_eq!(sfx_for_combat_event(&PlayerDown), Some(Sfx::PlayerDown));

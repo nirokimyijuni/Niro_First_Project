@@ -15,7 +15,7 @@ use super::mission;
 use super::places;
 use super::screen::{set_shake, shake, Letterbox, VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::sky::{self, mix, night, Canvas, GpuCanvas, SkyArt, SkyLook};
-use super::sprites::{self, draw_character, draw_projectile, fit_size, flip_weapon, PLAY_SPRITE_HEIGHT, ZOMBIE_SPRITE_HEIGHT};
+use super::sprites::{self, draw_character, draw_projectile, fit_size, flip_weapon, DOKKAEBI_SPRITE_HEIGHT, PLAY_SPRITE_HEIGHT, ZOMBIE_SPRITE_HEIGHT};
 use super::text::TextPainter;
 use super::touch;
 use super::tutorial;
@@ -366,6 +366,30 @@ fn draw_zombies(assets: &Assets, game: &Game, tint: Color) {
     }
 }
 
+/// 도깨비 (US-147): 플레이어 쪽을 보고, 걸을 때는 두 장을 번갈아, 방망이를 들 때는 든 모습으로 뒤로 젖히며 떨고, 쉴 때는 서 있다.
+/// 맞으면 좀비처럼 번쩍. 몸 네모(54×72) 아래 가운데에 발을 맞추고 96×128 그림 한 장을 통째로 그린다 (그림 아래 여백만큼 내려서).
+fn draw_dokkaebis(assets: &Assets, game: &Game, tint: Color) {
+    let frozen = game.is_over();
+    let (picture_height, feet_drop) = sprites::dokkaebi_picture_size(DOKKAEBI_SPRITE_HEIGHT);
+    for (i, dokkaebi) in game.combat.dokkaebis.list.iter().enumerate() {
+        let r = nearest_copy(dokkaebi.rect(), view_center(game));
+        let t = if frozen { 0.0 } else { time() + i as f32 * 0.37 };
+        let Some((picture, flash)) = assets.dokkaebi.frame(sprites::dokkaebi_frame(dokkaebi.state, t)) else { continue };
+        let pose = sprites::dokkaebi_pose(dokkaebi.state, t, dokkaebi.club_raise_progress(), dokkaebi.facing);
+        let feet = vec2(r.center().x, r.y + r.h + feet_drop);
+        let tint = if dokkaebi.poison.is_on() {
+            shop::draw_poison_aura(r, time() + i as f32);
+            shop::poison_tint(tint)
+        } else {
+            tint
+        };
+        draw_character(picture, feet, picture_height, dokkaebi.facing, pose, tint);
+        if dokkaebi.is_flashing() {
+            draw_character(flash, feet, picture_height, dokkaebi.facing, pose, ZOMBIE_FLASH);
+        }
+    }
+}
+
 /// 연습용 몬스터 그림 높이: 좀비 그림을 몸 네모 비율만큼 줄인다 (밤 좀비보다 작다).
 fn practice_sprite_height() -> f32 {
     ZOMBIE_SPRITE_HEIGHT * PRACTICE_MONSTER_HEIGHT / ZOMBIE_HEIGHT
@@ -553,6 +577,7 @@ pub fn draw_play(
         draw_zombies(assets, game, tint);
         draw_practice(assets, game, tint);
         draw_skeletons(assets, game, tint);
+        draw_dokkaebis(assets, game, tint);
     }
     if let Some(fallen) = ended.filter(|e| !e.cleared) {
         draw_fallen_player(texture, player, &game.world, feet.x, height, tint, fallen.seconds);
