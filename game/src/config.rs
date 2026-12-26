@@ -270,6 +270,8 @@ pub const DOKKAEBI_MIN_GAP: f32 = 60.0;
 pub const DOKKAEBI_GAP_SPARE: f32 = 1.0;
 /// 동시에 방망이를 들 수 있는 도깨비 수 (D128, 임시). 나머지는 가까이에서 기다린다.
 pub const DOKKAEBI_MAX_CLUBS_UP: usize = 4;
+/// 걷는 그림과 선 그림이 바뀌면 적어도 이만큼 그대로 둔다 (초, REVIEW-039 4번). 이보다 짧게 걷다 말면 계속 선 그림이다.
+pub const DOKKAEBI_LOOK_HOLD_SECONDS: f32 = 0.2;
 /// `?qa`로 불러낼 때 플레이어 앞 이만큼 떨어진 곳에 선다 (픽셀)
 pub const DOKKAEBI_QA_SPAWN_DISTANCE: f32 = 220.0;
 /// 도깨비 첫 등장 말 (임시, 아이가 바꿀 수 있음)
@@ -864,7 +866,7 @@ pub const GATE_ENTER_BUTTON_TEXT: &str = "들어가기";
 /// 문 위에 뜨는 글. 옆에 있는 동굴의 "들어가기"와 헷갈리지 않게 문 이름을 넣는다 (화면 전용).
 pub const GATE_ENTER_TAG_TEXT: &str = "저승문 들어가기";
 
-// ---- M13 몬스터 세계 (US-153, US-157, D126~D130. 도깨비 60마리는 아이 답, 나머지는 임시) ----
+// ---- M13 몬스터 세계 (US-153, US-157, D126~D132. 도깨비 60마리는 아이 답, 나머지는 임시) ----
 
 /// 첫 장소 이름 (아이 그림 목록의 첫 이름)
 pub const MONSTER_WORLD_NAME: &str = "도깨비산";
@@ -892,7 +894,7 @@ pub const MONSTER_WORLD_NEAR_MOUNTAIN_RGB: (u8, u8, u8) = (88, 58, 130);
 pub const MONSTER_WORLD_MIST_RGB: (u8, u8, u8) = (172, 136, 206);
 /// 도착했을 때, 모두 잡았을 때 글
 pub const MONSTER_WORLD_ARRIVED_TEXT: &str = "몬스터 세계에 왔어요!";
-pub const MONSTER_WORLD_ALL_DEFEATED_TEXT: &str = "도깨비를 모두 잡았어요!";
+pub const MONSTER_WORLD_ALL_DEFEATED_TEXT: &str = "도깨비를 모두 잡았어요! 광석이 쏟아져요!";
 /// 아침에 돌아올 때 글. 꼬끼오가 먼저 나오고 다음 글이 이어진다 (아이 말)
 pub const MONSTER_WORLD_ROOSTER_TEXT: &str = "꼬끼오~ 도깨비들이 없어졌어요";
 pub const MONSTER_WORLD_RETURNED_TEXT: &str = "아침이 되어서 몬스터 세계에서 원래 세상으로 돌아왔어요";
@@ -909,6 +911,59 @@ pub const MONSTER_WORLD_WORDS_SECONDS: f32 = 3.2;
 pub const MONSTER_WORLD_HELLO_SECONDS: f32 = 2.2;
 /// 인사하는 두 도깨비가 이보다 가까우면 말풍선이 겹쳐서 하나만 말한다 (픽셀)
 pub const MONSTER_WORLD_HELLO_GAP: f32 = 300.0;
+/// D132 빨리감기가 켜져 있을 때 몬스터 세계의 시계 배속 (원래 맵은 `DEV_FAST_FORWARD_SCALE`).
+/// 밤 600초를 2배로 지나서 밤이 시작될 때 들어가면 실제로 약 5분 논다. 빨리감기를 껐으면 1배 그대로다.
+pub const MONSTER_WORLD_FAST_FORWARD_SCALE: f32 = 2.0;
+
+// ---- M13 도깨비 골 큐브 (US-155, D127·D128. 20마리는 아이 답, 나머지는 임시) ----
+
+pub const CUBE_NAME: &str = "도깨비 골 큐브";
+/// 큐브 크기 (가로와 세로가 같다, 픽셀)
+pub const CUBE_SIZE: f32 = 40.0;
+/// 몬스터 세계에 들어갈 때마다 땅에 놓이는 큐브 수. 캐면 그 밤에는 다시 안 생긴다.
+pub const CUBE_COUNT: usize = 3;
+/// 도착 자리에서 큐브 가운데까지 적어도 이만큼 떨어진다 (픽셀)
+pub const CUBE_CLEAR_AROUND_ARRIVAL: f32 = 400.0;
+/// 큐브끼리 적어도 이만큼 떨어진다 (픽셀)
+pub const CUBE_MIN_GAP: f32 = 600.0;
+/// 큐브 자리를 다른 뽑기와 따로 굴리려고 게임 시드에 섞는 값
+pub const CUBE_SEED_MIX: u32 = 0x5EED_0155;
+/// 큐브 하나가 한 번에 넣는 가장 많은 도깨비 수 (아이 답, D128)
+pub const CUBE_CATCH_MOST: usize = 20;
+/// 주인공 몸 가운데에서 이 거리(픽셀) 안에 몸 가운데가 있는 도깨비가 들어간다 (임시-227).
+/// 도깨비들은 서로 떨어져 서므로 이만큼은 되어야 20마리가 들어간다. 화면 밖 240픽셀까지다.
+pub const CUBE_CATCH_RANGE: f32 = 720.0;
+/// 다 캤을 때 글과 쓸 수 없을 때 글
+pub const CUBE_MINED_TEXT: &str = "도깨비 골 큐브를 캤어요!";
+/// 큐브로 잡은 마릿수 글. `{}` 자리에 수가 들어간다.
+pub const CUBE_CAUGHT_TEXT: &str = "도깨비 {}마리를 잡았어요!";
+/// 광석 비를 이어서 주운 개수 글과, 아침에 저절로 가방에 들어온 광석 글 (US-158). `{}` 자리에 수가 들어간다.
+pub const ORES_PICKED_TEXT: &str = "광석 {}개를 주웠어요!";
+pub const ORES_LEFT_IN_BAG_TEXT: &str = "남은 광석 {}개도 가방에 넣었어요";
+pub const USE_NO_DOKKAEBI_NEAR_TEXT: &str = "도깨비가 없어요";
+pub const USE_ONLY_IN_MONSTER_WORLD_TEXT: &str = "몬스터 세계에서 써요";
+
+// ---- M13 도깨비 60마리 상 (US-158, D130. 갑옷 이름과 24분은 아이 답, 나머지는 임시) ----
+
+/// 광석 비: 나무를 뺀 광석 7종이 종류마다 이만큼 떨어진다.
+pub const ORE_RAIN_EACH: usize = 3;
+/// 떨어지는 광석 크기 (가로와 세로가 같다, 픽셀)
+pub const ORE_RAIN_SIZE: f32 = 28.0;
+/// 떨어지는 빠르기 (초당 픽셀)
+pub const ORE_RAIN_FALL_SPEED: f32 = 300.0;
+/// 주인공을 가운데 두고 옆으로 이만큼씩 떨어져 내린다 (픽셀). 21개가 800픽셀이라 한 화면에 다 보인다.
+pub const ORE_RAIN_GAP: f32 = 40.0;
+/// 하나씩 차례로 떨어지게 화면 위에서 이만큼씩 더 높은 곳에서 시작한다 (픽셀).
+pub const ORE_RAIN_HEIGHT_STEP: f32 = 40.0;
+/// 왼쪽부터 차례로 떨어지지 않게 섞는 수: 왼쪽에서 n번째는 (n × 이 수)를 개수로 나눈 나머지 차례에 떨어진다.
+pub const ORE_RAIN_MIX: usize = 8;
+/// 다이아몬드 갑옷(12분)의 두 배 (게임 속 초, D71 방식)
+pub const DIA_RARELITE_ARMOR_SECONDS: f32 = 24.0 * 60.0;
+pub const DIA_RARELITE_ARMOR_NAME: &str = "다이아레어라이트 갑옷";
+/// 이미 입고 있어서 또 입지 않을 때, 상점 갑옷의 시간이 지금 남은 시간보다 짧아서 팔지 않을 때 글
+pub const USE_ALREADY_WEARING_TEXT: &str = "벌써 입고 있어요";
+pub const SHOP_BETTER_ARMOR_ON_TEXT: &str = "지금 갑옷이 더 좋아요";
+pub const DIA_RARELITE_ARMOR_GOT_TEXT: &str = "다이아레어라이트 갑옷을 얻었어요!";
 
 // ---- M8 상점 (stories/backlog.md M8 맨 위 표, docs/02-plan.md D65·D71. 임시-N은 아이·부모가 언제든 바꿀 수 있다) ----
 
@@ -1059,6 +1114,8 @@ pub const DIAMOND_PICKAXE_SLAM_DIAMONDS_TEXT: &str = "다이아몬드를 1개 �
 pub const DIAMOND_PICKAXE_GONE_TEXT: &str = "곡괭이가 쿵 하고 사라졌어요";
 /// 임시-44 엔더열매 먹기
 pub const ENDER_FRUIT_EATEN_TEXT: &str = "애서열매를 먹었어요! 해변 바닷가에서 쿵 해 봐요";
+/// 몬스터 세계에서 먹었을 때: 거기서는 어디서나 쿵이 된다 (BUG-050)
+pub const ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT: &str = "애서열매를 먹었어요! 여기서 쿵 해 봐요";
 pub const ENDER_FRUIT_ALREADY_EATEN_TEXT: &str = "벌써 먹었어요";
 
 /// 부모님 결정 2026-11-15: 쓰는 물건을 쓸 수 없을 때 안내 글 (`CantUse::text`)

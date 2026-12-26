@@ -5,6 +5,7 @@
 //! 1) 캐릭터별 네모로 잘라 내고 2) 바깥 종이 배경을 투명하게 만든다.
 
 use super::antenna::AntennaArt;
+use super::cube::CubeArt;
 use super::gate::GateArt;
 use super::english::{picture_files, picture_path, EnglishArt};
 use super::sky::SkyArt;
@@ -216,6 +217,8 @@ pub struct M6Art {
     pub antenna: AntennaArt,
     /// 저승문 (US-152)
     pub gate: GateArt,
+    /// 도깨비 골 큐브, 잡은 도깨비, 다이아레어라이트 갑옷 (US-155, US-158)
+    pub cube: CubeArt,
 }
 
 impl M6Art {
@@ -234,7 +237,7 @@ impl M6Art {
         }
     }
 
-    /// M6 그림 파일 경로들 (순서: 미스, 시민 폭탄 미스, 칼, 도끼, 총, 아이템들, 안테나, 저승문).
+    /// M6 그림 파일 경로들 (순서: 미스, 시민 폭탄 미스, 칼, 도끼, 총, 아이템들, 안테나, 저승문, 큐브).
     fn paths() -> Vec<String> {
         [MISS_PATH, MISS_CITIZEN_BOMB_PATH, WEAPON_SWORD_PATH, WEAPON_AXE_PATH, WEAPON_GUN_PATH]
             .into_iter()
@@ -242,11 +245,13 @@ impl M6Art {
             .map(String::from)
             .chain(AntennaArt::paths())
             .chain(GateArt::paths())
+            .chain(CubeArt::paths())
             .collect()
     }
 
     /// `paths()` 차례로 미리 받아 둔 파일 내용으로 그림을 만든다.
     fn from_files(mut files: Vec<FileResult>) -> M6Art {
+        let cube = CubeArt::from_files(files.split_off(files.len() - CubeArt::COUNT));
         let gate = GateArt::from_files(files.split_off(files.len() - GateArt::COUNT));
         let antenna = AntennaArt::from_files(files.split_off(files.len() - AntennaArt::COUNT));
         // 미스·시민은 손그림이라 부드럽게, 무기는 픽셀 그림이라 또렷하게 키운다.
@@ -266,6 +271,7 @@ impl M6Art {
             items: ITEM_PATHS.iter().map(|_| next(FilterMode::Nearest)).collect(),
             antenna,
             gate,
+            cube,
         }
     }
 }
@@ -607,7 +613,7 @@ mod tests {
     #[test]
     fn every_picture_that_from_files_must_have_is_required() {
         let count = |paths: Vec<String>| paths.iter().filter(|p| is_required(p)).count();
-        assert_eq!(count(M6Art::paths()), M6Art::paths().len() - AntennaArt::COUNT - GateArt::COUNT);
+        assert_eq!(count(M6Art::paths()), M6Art::paths().len() - AntennaArt::COUNT - GateArt::COUNT - CubeArt::COUNT);
         assert!([CHARACTER_SHEET_PATH, ZOMBIE_PATH].into_iter().chain(SKELETON_PATHS).all(is_required));
     }
 

@@ -111,6 +111,14 @@ pub const POCKET_KEYS: [(KeyCode, Pocket, &str); 4] = [
     (KeyCode::Key3, Pocket::EnderFruit, "3"),
 ];
 
+/// 도깨비 골 큐브 쓰기 (US-155): 4. 쓰는 물건 1·2·3 바로 옆이라 싸우다가 누르기 쉽다. 화면에 쓰는 글자도 함께.
+pub const CUBE_KEY: (KeyCode, &str) = (KeyCode::Key4, "4");
+
+/// 큐브 키를 "새로 누른" 프레임에만 true. Shift+4는 시험용 단축(?qa)이라 아니다.
+pub fn cube_key_pressed() -> bool {
+    is_key_pressed(CUBE_KEY.0) && !shift_down()
+}
+
 /// Shift를 누르고 있는지 (Shift+숫자 = 시험용 단축). 한 프레임 안에 눌렀다 뗀 Shift도 센다.
 pub fn shift_down() -> bool {
     [KeyCode::LeftShift, KeyCode::RightShift].into_iter().any(|k| is_key_down(k) || is_key_pressed(k))
@@ -274,6 +282,7 @@ mod tests {
         assert_eq!(SWITCH_KEY.0, KeyCode::Tab);
         assert_eq!(BAG_KEY.0, KeyCode::I);
         assert_ne!(SWITCH_KEY.0, BAG_KEY.0);
+        assert_eq!(pocket_for_key(CUBE_KEY.0), None, "큐브 키는 다른 물건과 겹치지 않는다");
         for (k, _, _) in POCKET_KEYS {
             assert!(k != SWITCH_KEY.0 && k != BAG_KEY.0 && k != KeyCode::Q && k != KeyCode::E && k != KeyCode::F);
         }

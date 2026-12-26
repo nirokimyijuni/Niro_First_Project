@@ -134,6 +134,12 @@ pub struct Bag {
     pub riding_car: bool,
     /// 주운 안테나 (US-151). 곡괭이처럼 있고 없고만 있다. 새 게임이 될 때까지 없어지지 않는다.
     pub has_antenna: bool,
+    /// 캔 도깨비 골 큐브 개수 (US-155). 쓸 때마다 하나 줄고, 아침이 와도 남는다.
+    pub cubes: u32,
+    /// 큐브에 들어간 도깨비 수. 그냥 모으는 것이라 쓰는 곳이 없다 (아이 답, D130).
+    pub caught_dokkaebis: u32,
+    /// 아직 입지 않은 다이아레어라이트 갑옷 벌 수 (US-158).
+    pub dia_rarelite_armors: u32,
 }
 
 impl Bag {
@@ -241,19 +247,11 @@ impl Gathering {
 
     /// `dt`초 캔다. 닿지 않게 되면 멈춘다. 다 캐면 재료를 가방에 넣고 무엇이 어디서 나왔는지 돌려준다.
     pub fn keep_mining(&mut self, dt: f32, in_cave: bool, body: Rect) -> Option<(Material, Vec2)> {
-        let needed = self.bag.mine_seconds();
-        let job = self.job.as_mut()?;
-        job.seconds += dt.max(0.0);
-        let (index, is_done) = (job.index, job.seconds >= needed);
+        let index = self.job.as_ref()?.index;
         let target = self.list(in_cave)[index].rect;
-        if !is_reached_on_either_side(body, MINE_REACH, target) {
-            self.job = None;
+        if !self.finish_mining(dt, target, body) {
             return None;
         }
-        if !is_done {
-            return None;
-        }
-        self.job = None;
         let material = if in_cave {
             self.ore_lumps[index].seconds_until_back = ORE_REGROW_SECONDS;
             ore_for_roll(self.random.next_unit())
@@ -263,5 +261,33 @@ impl Gathering {
         };
         self.bag.add(material);
         Some((material, target.center()))
+    }
+
+    /// 몬스터 세계의 큐브를 나무와 같은 방식과 시간으로 `dt`초 캔다 (US-155).
+    /// 다 캐면 `cubes`에서 빼서 가방에 넣고 있던 자리의 가운데를 돌려준다.
+    pub fn keep_mining_cube(&mut self, dt: f32, cubes: &mut Vec<Rect>, body: Rect) -> Option<Vec2> {
+        let index = self.job.as_ref()?.index;
+        let target = *cubes.get(index)?;
+        if !self.finish_mining(dt, target, body) {
+            return None;
+        }
+        cubes.remove(index);
+        self.bag.cubes += 1;
+        Some(target.center())
+    }
+
+    /// 캐던 것(`target`)을 `dt`초 더 캔다. 이번에 다 캤으면 true. 닿지 않게 되면 멈춘다.
+    fn finish_mining(&mut self, dt: f32, target: Rect, body: Rect) -> bool {
+        let needed = self.bag.mine_seconds();
+        let Some(job) = self.job.as_mut() else {
+            return false;
+        };
+        job.seconds += dt.max(0.0);
+        let is_done = job.seconds >= needed;
+        let is_reached = is_reached_on_either_side(body, MINE_REACH, target);
+        if is_done || !is_reached {
+            self.job = None;
+        }
+        is_done && is_reached
     }
 }

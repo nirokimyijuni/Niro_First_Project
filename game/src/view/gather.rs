@@ -279,6 +279,7 @@ fn usable_rect(game: &Game, usable: Usable, view_x: f32) -> Option<Rect> {
         Usable::Workbench => game.world.workbench()?,
         Usable::HouseDoor => game.world.house_door()?,
         Usable::Gate => game.gate_here()?.door(),
+        Usable::Cube(i) => *game.cubes_here().get(i)?,
     };
     Some(nearest_copy(r, view_x))
 }

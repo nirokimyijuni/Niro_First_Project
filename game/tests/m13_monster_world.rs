@@ -277,7 +277,7 @@ fn the_ground_goes_around_and_has_nothing_from_the_map() {
         g.update(&PlayerInput { right: true, ..still() }, FRAME);
         walked += shortest_dx(before, player_x(&g));
         assert!(g.player.pos.x >= MONSTER_WORLD_LEFT && g.player.pos.x < end);
-        assert_eq!(g.usable_in_reach(), None);
+        assert!(matches!(g.usable_in_reach(), None | Some(Usable::Cube(_))), "큐브(US-155) 말고는 쓸 것이 없다");
     }
     assert!((walked - MONSTER_WORLD_WIDTH).abs() < 20.0, "{walked}");
 }
@@ -342,12 +342,13 @@ fn all_defeated_is_told_once_and_nobody_comes_back_that_night() {
     assert_eq!(g.wallet.coins(), coins + DOKKAEBI_COIN_DROP);
     let told = g.take_monster_world_events();
     assert_eq!(told, vec![MonsterWorldEvent::AllDefeated { at: g.player.rect().center() }]);
-    assert_eq!(told[0].texts(), ["도깨비를 모두 잡았어요!"]);
+    assert_eq!(told[0].texts(), ["도깨비를 모두 잡았어요! 광석이 쏟아져요!", "다이아레어라이트 갑옷을 얻었어요!"]);
     for _ in 0..60 * 30 {
         g.update(&attack(), FRAME);
         assert!(g.combat.dokkaebis.list.is_empty(), "그 밤에는 다시 안 나온다");
     }
-    assert!(g.take_monster_world_events().is_empty(), "한 번만 알린다");
+    let later = g.take_monster_world_events();
+    assert!(later.iter().all(|e| matches!(e, MonsterWorldEvent::OrePicked { .. })), "한 번만 알린다. 뒤에는 광석 줍기(US-158)뿐이다: {later:?}");
     assert!(g.is_in_monster_world(), "아침까지 있는다");
     // 다음 밤에 들어가면 다시 60마리이고, 또 알릴 수 있다
     just_before_morning(&mut g, 0.1);

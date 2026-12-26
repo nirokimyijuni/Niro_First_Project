@@ -241,7 +241,8 @@ pub fn draw_armor(armor: Armor, c: Vec2, size: f32, t: f32) {
                 draw_rectangle(body.x, body.y + h * i as f32, body.w, h + 0.5, rainbow(i as f32 / stripes as f32 + t * 0.3));
             }
         }
-        Armor::Diamond => {
+        // 다이아레어라이트는 상점에 없고 정보판과 가방은 제 그림을 쓴다 (`view::cube`)
+        Armor::Diamond | Armor::DiaRarelite => {
             let ice = Color::new(0.60, 0.92, 1.0, 1.0);
             draw_rectangle(shoulders.x, shoulders.y, shoulders.w, shoulders.h, ice);
             draw_rectangle(body.x, body.y, body.w, body.h, ice);
@@ -392,6 +393,10 @@ pub fn armor_time_text(game_seconds_left: f32, time_scale: f32) -> String {
     }
 }
 
+/// 다이아레어라이트 갑옷 빛 (US-158): 그림의 파란 보석과 금테 색
+const DIA_RARELITE_BLUE: Color = Color::new(0.30, 0.55, 1.0, 1.0);
+const DIA_RARELITE_GOLD: Color = Color::new(1.0, 0.82, 0.25, 0.9);
+
 /// 갑옷을 입은 주인공 둘레 빛 (아이가 정함): 다이아몬드는 하얀 하늘빛으로 반짝반짝, 무지개는 색이 바뀐다.
 /// `body`는 몸 네모(그리는 자리), 캐릭터보다 먼저 그린다.
 pub fn draw_armor_glow(armor: Armor, body: Rect, t: f32) {
@@ -400,10 +405,15 @@ pub fn draw_armor_glow(armor: Armor, body: Rect, t: f32) {
     let (rx, ry) = (body.w * 0.9 + 10.0 + 6.0 * p, body.h * 0.62 + 10.0 + 6.0 * p);
     let color = match armor {
         Armor::Diamond => Color::new(0.75, 0.95, 1.0, 1.0),
+        Armor::DiaRarelite => DIA_RARELITE_BLUE,
         Armor::Rainbow => rainbow(t * 0.8),
     };
     draw_ellipse(c.x, c.y, rx, ry, 0.0, Color { a: 0.22 + 0.12 * p, ..color });
     draw_ellipse_lines(c.x, c.y, rx, ry, 0.0, 4.0, Color { a: 0.6 + 0.3 * p, ..color });
+    if armor == Armor::DiaRarelite {
+        // 금테 두른 갑옷이라 파란 빛 바깥에 금빛 고리가 하나 더 있다
+        draw_ellipse_lines(c.x, c.y, rx + 7.0, ry + 7.0, 0.0, 4.0, DIA_RARELITE_GOLD);
+    }
 }
 
 /// 갑옷 위에 덧그리는 반짝이 (캐릭터 다음에 그린다). 다이아몬드는 별이 깜빡깜빡.
@@ -415,6 +425,8 @@ pub fn draw_armor_sparkles(armor: Armor, body: Rect, t: f32) {
         let p = c + vec2(a.cos() * (body.w * 0.8 + 8.0), a.sin() * (body.h * 0.55 + 6.0));
         let color = match armor {
             Armor::Diamond => Color::new(1.0, 1.0, 1.0, twinkle),
+            Armor::DiaRarelite if i % 2 == 0 => Color { a: twinkle, ..DIA_RARELITE_GOLD },
+            Armor::DiaRarelite => Color { a: twinkle, ..DIA_RARELITE_BLUE },
             Armor::Rainbow => Color { a: twinkle, ..rainbow(t * 0.8 + i as f32 * 0.25) },
         };
         draw_star(p, 5.0 + 6.0 * twinkle, t * 2.0, color);

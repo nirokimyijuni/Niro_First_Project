@@ -7,6 +7,7 @@
 
 use super::antenna::draw_antenna_icon;
 use super::assets::{ItemPicture, M6Art};
+use super::cube::{self, CubePicture};
 use super::gather::{draw_material_icon, draw_pickaxe, recipe_line};
 use super::hud::draw_pill;
 use super::input::{pocket_key_label, BAG_KEY, POCKET_KEYS, SWITCH_KEY};
@@ -93,8 +94,14 @@ pub enum BagSlot {
     DiamondPickaxe,
     Pocket(Pocket),
     Material(Material),
-    /// 안테나 (US-151). 가졌을 때만 칸이 보인다 (`shown_slots`).
+    /// 안테나 (US-151). 여기부터는 가졌을 때만 칸이 보인다 (`shown_slots`).
     Antenna,
+    /// 도깨비 골 큐브 (US-155)
+    Cube,
+    /// 큐브로 잡은 도깨비 수. 모으기만 한다 (US-155)
+    CaughtDokkaebi,
+    /// 60마리 상 다이아레어라이트 갑옷 (US-158)
+    DiaRareliteArmor,
 }
 
 /// 세 줄의 이름과 칸 (늘 같은 자리, 임시-73).
@@ -108,14 +115,18 @@ pub fn rows() -> [Vec<BagSlot>; 3] {
     ]
 }
 
-/// 안테나 칸의 (줄, 번째): "쓰는 것" 줄에서 늘 있는 칸들 다음.
-const ANTENNA_CELL: (usize, usize) = (1, Pocket::ALL.len());
+/// "쓰는 것" 줄에서 늘 있는 칸들 다음에 오는 칸. 하나가 없어도 다른 칸이 당겨지지 않는다.
+const HIDDEN_SLOTS: [BagSlot; 4] = [BagSlot::Antenna, BagSlot::Cube, BagSlot::CaughtDokkaebi, BagSlot::DiaRareliteArmor];
 
-/// 지금 창에 보이는 칸과 (줄, 번째). 안테나는 찾은 뒤에만 보인다: 못 찾은 사람에게 미리 알려 주지 않는다.
+/// 숨은 칸들과 그 (줄, 번째).
+fn hidden_slots() -> impl Iterator<Item = ((usize, usize), BagSlot)> {
+    HIDDEN_SLOTS.into_iter().enumerate().map(|(i, slot)| ((1, Pocket::ALL.len() + i), slot))
+}
+
+/// 지금 창에 보이는 칸과 (줄, 번째). 숨은 칸은 얻은 뒤에만 보인다: 못 찾은 사람에게 미리 알려 주지 않는다.
 pub fn shown_slots(game: &Game) -> Vec<((usize, usize), BagSlot)> {
     let always = rows().into_iter().enumerate().flat_map(|(r, slots)| slots.into_iter().enumerate().map(move |(c, slot)| ((r, c), slot)));
-    let antenna = (slot_count(game, BagSlot::Antenna) > 0).then_some((ANTENNA_CELL, BagSlot::Antenna));
-    always.chain(antenna).collect()
+    always.chain(hidden_slots().filter(|(_, slot)| slot_count(game, *slot) > 0)).collect()
 }
 
 /// `row`줄 `col`번째 칸.
@@ -133,12 +144,15 @@ pub fn slot_count(game: &Game, slot: BagSlot) -> u32 {
         BagSlot::Pocket(p) => p.count(game),
         BagSlot::Material(m) => bag.count(m),
         BagSlot::Antenna => bag.has_antenna as u32,
+        BagSlot::Cube => bag.cubes,
+        BagSlot::CaughtDokkaebi => bag.caught_dokkaebis,
+        BagSlot::DiaRareliteArmor => bag.dia_rarelite_armors,
     }
 }
 
 /// 모든 칸의 개수 (새로 얻었는지 보기용).
 pub fn all_counts(game: &Game) -> Vec<u32> {
-    rows().iter().flatten().chain([&BagSlot::Antenna]).map(|s| slot_count(game, *s)).collect()
+    rows().iter().flatten().chain(&HIDDEN_SLOTS).map(|s| slot_count(game, *s)).collect()
 }
 
 /// 가방 창에서 누른 곳.
@@ -153,8 +167,8 @@ pub fn bag_tap_at(point: Vec2) -> Option<BagTap> {
     if CLOSE.contains(point) {
         return Some(BagTap::Close);
     }
-    if slot_rect(ANTENNA_CELL.0, ANTENNA_CELL.1).contains(point) {
-        return Some(BagTap::Slot(BagSlot::Antenna)); // 없으면 `apply`가 아무 일도 안 한다
+    if let Some((_, slot)) = hidden_slots().find(|((r, c), _)| slot_rect(*r, *c).contains(point)) {
+        return Some(BagTap::Slot(slot)); // 없으면 `apply`가 아무 일도 안 한다
     }
     rows().iter().enumerate().find_map(|(r, slots)| {
         slots.iter().enumerate().find(|(c, _)| slot_rect(r, *c).contains(point)).map(|(_, s)| BagTap::Slot(*s))
@@ -316,8 +330,30 @@ impl BagView {
                 self.close();
                 true
             }
-            BagTap::Slot(BagSlot::Material(_)) => false,
+            BagTap::Slot(BagSlot::Cube) => {
+                self.message = cube::use_cube_or_why(game);
+                self.close_when_used()
+            }
+            BagTap::Slot(BagSlot::DiaRareliteArmor) => {
+                self.message = game.why_cant_wear_dia_rarelite_armor().map(|why| why.text());
+                if self.message.is_none() {
+                    game.wear_dia_rarelite_armor();
+                }
+                self.close_when_used()
+            }
+            BagTap::Slot(BagSlot::Material(_) | BagSlot::CaughtDokkaebi) => false,
         }
+    }
+}
+
+impl BagView {
+    /// 못 쓴 까닭이 없으면 (쓰였으면) 창을 닫고 true.
+    fn close_when_used(&mut self) -> bool {
+        let used = self.message.is_none();
+        if used {
+            self.close();
+        }
+        used
     }
 }
 
@@ -366,10 +402,17 @@ pub fn draw_short_hint(text: &TextPainter, view: &BagView) {
     }
 }
 
-const ANTENNA_USE_TEXT: &str = "쓰기";
+/// 누르면 쓰는 숨은 칸 아래 띠의 글. 띠가 없는 칸은 None.
+fn use_tag_text(slot: BagSlot) -> Option<&'static str> {
+    match slot {
+        BagSlot::Antenna | BagSlot::Cube => Some("쓰기"),
+        BagSlot::DiaRareliteArmor => Some("입기"),
+        _ => None,
+    }
+}
 
-/// 안테나 칸 아래의 "쓰기" 띠.
-fn antenna_use_tag(cell: Rect) -> Rect {
+/// 칸 아래의 "쓰기" 띠.
+fn use_tag(cell: Rect) -> Rect {
     Rect::new(cell.x + 3.0, cell.bottom() - 31.0, cell.w - 6.0, 28.0)
 }
 
@@ -387,6 +430,9 @@ fn draw_slot_icon(art: &M6Art, slot: BagSlot, c: Vec2) {
         BagSlot::Pocket(p) => draw_pocket(p, art, c, ICON * 0.9),
         BagSlot::Material(m) => draw_material_icon(m, c, ICON * 0.8),
         BagSlot::Antenna => draw_antenna_icon(&art.antenna, c - vec2(0.0, 10.0), CELL * 0.72, get_time() as f32),
+        BagSlot::Cube => cube::draw_picture(&art.cube, CubePicture::Cube, c - vec2(7.0, 10.0), 1.0),
+        BagSlot::CaughtDokkaebi => cube::draw_picture(&art.cube, CubePicture::Caught, c - vec2(8.0, 10.0), 1.0),
+        BagSlot::DiaRareliteArmor => cube::draw_picture(&art.cube, CubePicture::Armor, c - vec2(7.0, 10.0), 1.0),
     }
 }
 
@@ -446,7 +492,7 @@ pub fn draw_bag_window(text: &TextPainter, game: &Game, art: &M6Art, view: &BagV
         draw_slot_icon(art, *slot, cell.center() - vec2(0.0, 4.0));
         if n == 0 {
             draw_rectangle(cell.x + 2.0, cell.y + 2.0, cell.w - 4.0, cell.h - 4.0, FADE);
-        } else if matches!(slot, BagSlot::Pocket(_) | BagSlot::Material(_)) {
+        } else if matches!(slot, BagSlot::Pocket(_) | BagSlot::Material(_) | BagSlot::CaughtDokkaebi) {
             let label = n.to_string();
             text.left(&label, cell.right() - 6.0 - text.width(&label, COUNT_SIZE), cell.bottom() - 6.0, COUNT_SIZE, WHITE);
         }
@@ -458,11 +504,18 @@ pub fn draw_bag_window(text: &TextPainter, game: &Game, art: &M6Art, view: &BagV
         if *slot == BagSlot::Weapon(held) {
             draw_rectangle_lines(cell.x - 3.0, cell.y - 3.0, cell.w + 6.0, cell.h + 6.0, 5.0, HELD_RING);
         }
-        if *slot == BagSlot::Antenna {
-            // 안테나는 키가 없어서 PC와 폰 모두 "쓰기"를 단다 (누르면 쓰는 칸)
-            let tag = antenna_use_tag(cell);
+        if let Some(words) = use_tag_text(*slot) {
+            // PC와 폰 모두 "쓰기"를 단다 (누르면 쓰는 칸). 개수는 띠에 가리지 않게 위쪽에
+            if *slot != BagSlot::Antenna {
+                let label = n.to_string();
+                text.left(&label, cell.right() - 6.0 - text.width(&label, COUNT_SIZE), cell.y + 24.0, COUNT_SIZE, WHITE);
+            }
+            if *slot == BagSlot::Cube && !touch_mode {
+                cube::draw_key_mark(text, vec2(cell.x + 12.0, cell.y + 12.0));
+            }
+            let tag = use_tag(cell);
             draw_rectangle(tag.x, tag.y, tag.w, tag.h, KEY_FILL);
-            text.centered(ANTENNA_USE_TEXT, tag.center().x, tag.center().y + COUNT_SIZE * 0.36, COUNT_SIZE, WHITE);
+            text.centered(words, tag.center().x, tag.center().y + COUNT_SIZE * 0.36, COUNT_SIZE, WHITE);
         }
         if let (BagSlot::Pocket(p), false) = (slot, touch_mode) {
             // 쓰는 것 칸 옆 PC 키 글자 (1, 2, R, 3)
@@ -509,6 +562,7 @@ mod tests {
     }
 
     const SCREENS: [(f32, f32); 3] = [(960.0, 540.0), (812.0, 375.0), (740.0, 360.0)];
+    const ANTENNA_CELL: (usize, usize) = (1, Pocket::ALL.len());
 
     fn scale(w: f32, h: f32) -> f32 {
         f32::min(w / VIRTUAL_WIDTH, h / VIRTUAL_HEIGHT)
@@ -692,9 +746,53 @@ mod tests {
     }
 
     #[test]
+    fn cube_caught_count_and_armor_cells_show_only_after_getting_them() {
+        let mut g = Game::new(CharacterKind::Niro, 7);
+        let usual = shown_slots(&g);
+        let slots = [BagSlot::Cube, BagSlot::CaughtDokkaebi, BagSlot::DiaRareliteArmor];
+        assert!(slots.iter().all(|s| usual.iter().all(|(_, shown)| shown != s)), "모르는 사람에게는 칸이 없다");
+        g.gathering.bag.cubes = 2;
+        g.gathering.bag.caught_dokkaebis = 60;
+        g.gathering.bag.dia_rarelite_armors = 1;
+        let shown = shown_slots(&g);
+        assert_eq!(shown[..usual.len()], usual[..], "다른 칸은 그대로");
+        for ((r, c), slot) in &shown[usual.len()..] {
+            let cell = slot_rect(*r, *c);
+            assert!(slots.contains(slot) && cell.right() < PANEL.right() - 8.0, "창 안에 들어간다: {slot:?}");
+            assert_eq!(bag_tap_at(cell.center()), Some(BagTap::Slot(*slot)));
+        }
+        assert_eq!(shown.len(), usual.len() + 3);
+    }
+
+    #[test]
+    fn cube_and_armor_cells_use_or_say_why() {
+        use crate::config::USE_ONLY_IN_MONSTER_WORLD_TEXT;
+        use crate::logic::shop::Armor;
+        let mut g = Game::new(CharacterKind::Niro, 7);
+        let mut v = BagView::new();
+        let tap = |v: &mut BagView, g: &mut Game, slot| {
+            v.open_bag();
+            v.apply(g, BagTap::Slot(slot), false)
+        };
+        assert!(!tap(&mut v, &mut g, BagSlot::Cube) && v.message().is_none(), "없는 칸은 아무 일 없다");
+        g.gathering.bag.cubes = 1;
+        assert!(!tap(&mut v, &mut g, BagSlot::Cube) && v.open);
+        assert_eq!(v.message(), Some(USE_ONLY_IN_MONSTER_WORLD_TEXT));
+        assert!(g.go_to_monster_world());
+        assert!(tap(&mut v, &mut g, BagSlot::Cube) && !v.open, "쓰이면 닫힌다");
+        assert!(g.gathering.bag.cubes == 0 && g.gathering.bag.caught_dokkaebis > 0);
+        assert!(!tap(&mut v, &mut g, BagSlot::CaughtDokkaebi) && v.open, "모으기만 하는 칸");
+        g.gathering.bag.dia_rarelite_armors = 2;
+        assert!(tap(&mut v, &mut g, BagSlot::DiaRareliteArmor) && !v.open);
+        assert_eq!(g.shop.armor(), Some(Armor::DiaRarelite));
+        assert!(!tap(&mut v, &mut g, BagSlot::DiaRareliteArmor) && v.message().is_some(), "입고 있으면 까닭");
+        assert_eq!(g.gathering.bag.dia_rarelite_armors, 1);
+    }
+
+    #[test]
     fn antenna_use_tag_is_inside_the_cell_and_readable() {
         let cell = slot_rect(ANTENNA_CELL.0, ANTENNA_CELL.1);
-        let tag = antenna_use_tag(cell);
+        let tag = use_tag(cell);
         assert!(tag.x >= cell.x && tag.right() <= cell.right() && tag.y > cell.center().y && tag.bottom() <= cell.bottom());
         assert!(COUNT_SIZE * 2.0 <= tag.w && COUNT_SIZE * scale(740.0, 360.0) >= 16.0);
     }

@@ -14,7 +14,7 @@ use super::touch::draw_star;
 use crate::config::{BOX_MONSTER_TEXT, BOX_NEED_AXE_TEXT, BOX_WOW_TEXT};
 use crate::logic::boxes::{BoxEvent, SurpriseItem};
 use crate::logic::game::Game;
-use crate::logic::shop::{Armor, Potion};
+use crate::logic::shop::{Armor, CantBuy, Potion};
 use crate::logic::weapon::Weapon;
 use crate::logic::world::nearest_copy;
 use macroquad::prelude::*;
@@ -188,6 +188,13 @@ pub struct BoxView {
     wow_age: Option<f32>,
 }
 
+/// 상자 갑옷을 주웠는데 다이아레어라이트 갑옷이 더 오래 남아서 안 바뀌었으면 그 글 (US-158). `worn`은 줍고 난 뒤 입은 갑옷이다.
+/// 바뀌었으면 그 상점 갑옷을 입고 있으니, 아직 다이아레어라이트면 안 바뀐 것이다.
+pub fn kept_armor_text(event: BoxEvent, worn: Option<Armor>) -> Option<&'static str> {
+    let is_armor = matches!(event, BoxEvent::ItemPicked { item: SurpriseItem::RainbowArmor | SurpriseItem::DiamondArmor });
+    (is_armor && worn == Some(Armor::DiaRarelite)).then(|| CantBuy::BetterArmorOn.text())
+}
+
 impl BoxView {
     /// 상자에서 생긴 일을 받는다. 화면 가운데 큰 문구로 보여 줄 것이 있으면 돌려준다 ("○○을 얻었어요!").
     pub fn on_event(&mut self, event: BoxEvent) -> Option<&'static str> {
@@ -258,6 +265,16 @@ fn wow_zoom(age: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shorter_armor_from_a_box_says_the_worn_one_is_better() {
+        let picked = |item| BoxEvent::ItemPicked { item };
+        for item in [SurpriseItem::RainbowArmor, SurpriseItem::DiamondArmor] {
+            assert_eq!(kept_armor_text(picked(item), Some(Armor::DiaRarelite)), Some("지금 갑옷이 더 좋아요"));
+            assert_eq!(kept_armor_text(picked(item), Some(Armor::Diamond)), None, "바뀌었으면 늘 하던 글");
+        }
+        assert_eq!(kept_armor_text(picked(SurpriseItem::Car), Some(Armor::DiaRarelite)), None);
+    }
 
     #[test]
     fn more_hits_show_more_cracks() {

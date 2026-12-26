@@ -4,6 +4,7 @@
 use super::assets::M6Art;
 use super::boxes::BoxView;
 use super::coin::CoinPops;
+use super::cube::CubeView;
 use super::gate::GateView;
 use super::mission::MissionView;
 use super::monster_world::{Hello, WhiteOut};
@@ -15,8 +16,9 @@ use super::sky::{hash, lerp};
 use super::sprites::{fit_size, flip_weapon};
 use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
+use super::upgrade::keep_words;
 use crate::config::{
-    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, ENDER_FRUIT_EATEN_TEXT, GATE_OPENED_TEXT, MISS_FOUND_TEXT, MONSTER_WORLD_ARRIVED_TEXT, MONSTER_WORLD_RETURNED_TEXT, MONSTER_WORLD_ROOSTER_TEXT, MONSTER_WORLD_WORDS_SECONDS, POISON_RANGE,
+    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, MISS_FOUND_TEXT, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE,
     DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
@@ -64,7 +66,7 @@ const MESSAGE_SIZE: f32 = 56.0;
 const MESSAGE_LINE_STEP: f32 = 1.12;
 /// 큰 글이 들어갈 화면 폭. 넘치면 두 줄로 나누고, 그래도 넘치면 줄인다 (BUG-031).
 const MESSAGE_MAX_WIDTH: f32 = 920.0;
-/// 두 줄인 "몬스터 세계에서 돌아왔어요" 글의 폭과 바라는 위 끝
+/// 위쪽에 놓는 큰 글(`Message::high`)의 바라는 위 끝과, 그 글이 두 줄일 때의 폭
 const WORLD_WORDS_WIDTH: f32 = 520.0;
 const WORLD_WORDS_TOP: f32 = 170.0;
 /// 머리 위 E 표시와의 틈
@@ -182,6 +184,27 @@ struct Burst {
     words: bool,
 }
 
+/// 화면 가운데의 큰 문구
+#[derive(Clone, Copy)]
+struct Message {
+    text: &'static str,
+    /// 나온 지 지난 시간. 보통보다 오래 보일 문구는 그만큼 앞(음수)에서 시작한다.
+    age: f32,
+    /// 저승문과 몬스터 세계의 글: 위쪽에 놓고, 그동안 머리 위 표시는 쉰다
+    high: bool,
+}
+
+impl Message {
+    fn high(text: &'static str, seconds: f32) -> Message {
+        Message { text, age: MESSAGE_SECONDS - seconds, high: true }
+    }
+
+    /// 이번 프레임에 막 떴다
+    fn is_fresh(&self) -> bool {
+        self.age == 0.0
+    }
+}
+
 #[derive(Default)]
 pub struct Effects {
     /// 코인 주울 때 반짝
@@ -190,10 +213,9 @@ pub struct Effects {
     swing_age: Option<f32>,
     /// 휘두를 때 든 것
     swing_weapon: Option<Weapon>,
-    /// 큰 문구와 나온 지 지난 시간
-    message: Option<(&'static str, f32)>,
-    /// 지금 큰 문구가 끝나면 차례로 보일 문구와 보이는 초
-    next_messages: VecDeque<(&'static str, f32)>,
+    message: Option<Message>,
+    /// 지금 큰 문구가 끝나면 차례로 보일 문구
+    next_messages: VecDeque<Message>,
     /// 좀비가 나온 맵 x와 지난 시간. 칸이 하나라 새 좀비가 나오면 바뀌어서 말풍선이 겹치지 않는다.
     zombie_call: Option<(f32, f32)>,
     /// 도깨비가 나온 맵 x와 지난 시간 (첫 인사 말풍선). 좀비 말풍선과 같은 방식.
@@ -224,6 +246,8 @@ pub struct Effects {
     pub white: WhiteOut,
     /// 몬스터 세계에 도착한 뒤 도깨비 첫인사
     pub hello: Hello,
+    /// 큐브로 빨려 드는 도깨비와 주운 광석 글 (US-155·158, `view::cube`)
+    pub cube: CubeView,
 }
 
 impl Effects {
@@ -243,38 +267,57 @@ impl Effects {
 
     #[cfg(test)]
     pub fn message(&self) -> Option<&'static str> {
-        self.message.map(|(m, _)| m)
+        self.message.map(|m| m.text)
     }
 
     /// 화면 가운데에 큰 문구를 잠깐 보여 준다. 새 문구가 오면 바뀐다.
     pub fn show_message(&mut self, message: &'static str) {
-        self.message = Some((message, 0.0));
+        self.message = Some(Message { text: message, age: 0.0, high: false });
     }
 
-    /// 큰 문구를 하나씩 차례로 `seconds`초 동안 보여 준다.
+    /// 위쪽 큰 문구를 하나씩 차례로 `seconds`초 동안 보여 준다. 떠 있던 문구는 바뀐다.
     fn show_messages_in_turn(&mut self, messages: &[&'static str], seconds: f32) {
-        self.message = None;
-        self.next_messages = messages.iter().map(|m| (*m, seconds)).collect();
-        self.show_next_message();
+        self.next_messages = messages.iter().map(|m| Message::high(m, seconds)).collect();
+        self.message = self.next_messages.pop_front();
     }
 
-    fn show_next_message(&mut self) {
-        // 보통보다 오래 보일 문구는 지난 시간을 그만큼 앞에서 시작한다
-        self.message = self.next_messages.pop_front().map(|(message, seconds)| (message, MESSAGE_SECONDS - seconds));
+    /// 위쪽 큰 문구를 보여 준다. 막 뜬 문구나 아직 기다리는 문구가 있으면 지우지 않고 그 뒤에 이어 보인다.
+    fn add_messages_in_turn(&mut self, messages: &[&'static str]) {
+        if self.message.is_some_and(|m| m.is_fresh()) || !self.next_messages.is_empty() {
+            self.next_messages.extend(messages.iter().map(|m| Message::high(m, MESSAGE_SECONDS)));
+        } else {
+            self.show_messages_in_turn(messages, MESSAGE_SECONDS);
+        }
     }
 
-    /// 몬스터 세계를 오간 글이 떠 있다. 그동안 머리 위 표시("캐기", "쿵!")는 쉰다: 글이 표시를 피해 내려가면 주인공과 폰 버튼에 겹친다.
+    /// 저승문이나 몬스터 세계의 글이 떠 있다. 그동안 머리 위 표시("캐기", "쿵!")는 쉰다: 글이 표시를 피해 내려가면 주인공과 폰 버튼에 겹친다.
     pub fn world_words_up(&self) -> bool {
-        self.message.is_some_and(|(m, _)| [MONSTER_WORLD_ARRIVED_TEXT, MONSTER_WORLD_ROOSTER_TEXT, MONSTER_WORLD_RETURNED_TEXT].contains(&m))
+        self.message.is_some_and(|m| m.high)
     }
 
-    /// 몬스터 세계를 오갔거나 도깨비를 모두 잡았다 (US-153·157). 7일째 아침에 클리어했으면(`cleared`) 클리어 글을 가리지 않게 글은 띄우지 않는다.
+    /// 몬스터 세계에서 생긴 일 (US-153·155·157·158). 7일째 아침에 클리어했으면(`cleared`) 클리어 글을 가리지 않게 글은 띄우지 않는다.
     pub fn on_monster_world(&mut self, event: MonsterWorldEvent, cleared: bool) {
         let texts = event.texts();
+        self.cube.on_event(event);
         match event {
-            MonsterWorldEvent::AllDefeated { at } => {
+            MonsterWorldEvent::AllDefeated { at } | MonsterWorldEvent::CubeMined { at } => {
                 self.burst(BurstKind::Found, at);
-                self.show_messages_in_turn(texts, MESSAGE_SECONDS);
+                self.add_messages_in_turn(texts);
+                return;
+            }
+            MonsterWorldEvent::CubeUsed { caught, .. } => {
+                self.hello.stop();
+                self.add_messages_in_turn(&[keep_words(CUBE_CAUGHT_TEXT.replace("{}", &caught.to_string()))]);
+                return;
+            }
+            MonsterWorldEvent::DokkaebiCaught { .. } => return,
+            MonsterWorldEvent::OrePicked { at, .. } => {
+                self.burst(BurstKind::Spark, at);
+                return;
+            }
+            // 바로 뒤에 `Returned`가 온다. 막 뜬 글이라 돌아온 글 뒤로 간다
+            MonsterWorldEvent::LeftOresPutInBag { count } => {
+                self.add_messages_in_turn(&[keep_words(ORES_LEFT_IN_BAG_TEXT.replace("{}", &count.to_string()))]);
                 return;
             }
             MonsterWorldEvent::Arrived { .. } => {
@@ -283,10 +326,14 @@ impl Effects {
             }
             MonsterWorldEvent::Returned { .. } => {
                 self.hello.stop();
-                // 같은 프레임에 막 뜬 글("자동차에서 내렸어요" 등)은 버리지 않고 맨 뒤에 보여 준다. 전부터 떠 있던 글은 그만 보인다
-                let just_shown = self.message.filter(|(_, age)| *age == 0.0 && !cleared);
+                // 같은 프레임에 막 뜬 글("자동차에서 내렸어요" 등)과 아직 못 보인 글은 버리지 않고 맨 뒤에 보여 준다. 전부터 떠 있던 글은 그만 보인다
+                let just_shown = self.message.filter(Message::is_fresh);
+                let not_seen: Vec<&'static str> = just_shown.into_iter().chain(self.next_messages.drain(..)).map(|m| m.text).collect();
                 self.show_messages_in_turn(if cleared { &[] } else { texts }, MONSTER_WORLD_WORDS_SECONDS);
-                self.next_messages.extend(just_shown.map(|(message, _)| (message, MESSAGE_SECONDS)));
+                if !cleared {
+                    // 뒤따르는 글도 위쪽에 놓는다. 늘 자리면 "쿵!" 표시를 피해 내려가 주인공과 폰 버튼을 가린다 (BUG-052)
+                    self.next_messages.extend(not_seen.into_iter().map(|m| Message::high(m, MESSAGE_SECONDS)));
+                }
             }
         }
         self.white.on_moved();
@@ -294,6 +341,7 @@ impl Effects {
         self.bursts.clear();
         self.pops = CoinPops::default();
         self.boxes = BoxView::default();
+        self.cube = CubeView::default();
         self.zombie_call = None;
         self.dokkaebi_call = None;
     }
@@ -334,7 +382,8 @@ impl Effects {
     pub fn on_gate_opened(&mut self, at: Vec2) {
         self.gate.on_opened();
         self.burst(BurstKind::Found, at);
-        self.show_message(GATE_OPENED_TEXT);
+        // 문의 "들어가기" 표시와 미션 말풍선 사이에 자리가 없어서 위쪽에 놓고 표시를 쉬게 한다 (BUG-051)
+        self.show_messages_in_turn(&[GATE_OPENED_TEXT], MESSAGE_SECONDS);
     }
 
     pub fn on_citizen_popped(&mut self, at: Vec2) {
@@ -427,6 +476,7 @@ impl Effects {
         self.upgrade.update(dt);
         self.gate.update(dt);
         self.hello.update(dt);
+        self.cube.update(dt, self.world_words_up());
         self.hurt = self.hurt.map(|(amount, age)| (amount, age + dt)).filter(|(_, age)| *age < HURT_SHRINK_SECONDS);
         for burst in &mut self.bursts {
             burst.age += dt;
@@ -435,9 +485,9 @@ impl Effects {
         self.swing_age = self.swing_age.map(|age| age + dt).filter(|age| *age < SWING_SECONDS);
         self.heart_sparkle_age = self.heart_sparkle_age.map(|age| age + dt).filter(|age| *age < HEART_SPARKLE_SECONDS);
         self.level_up_age = self.level_up_age.map(|age| age + dt).filter(|age| *age < LEVEL_UP_SECONDS);
-        self.message = self.message.map(|(message, age)| (message, age + dt)).filter(|(_, age)| *age < MESSAGE_SECONDS);
+        self.message = self.message.map(|m| Message { age: m.age + dt, ..m }).filter(|m| m.age < MESSAGE_SECONDS);
         if self.message.is_none() {
-            self.show_next_message();
+            self.message = self.next_messages.pop_front();
         }
         self.zombie_call = self.zombie_call.map(|(x, age)| (x, age + dt)).filter(|(_, age)| *age < ZOMBIE_CALL_SECONDS);
         self.dokkaebi_call = self.dokkaebi_call.map(|(x, age)| (x, age + dt)).filter(|(_, age)| *age < DOKKAEBI_CALL_SECONDS);
@@ -470,7 +520,7 @@ impl Effects {
             ItemEvent::SyringeGunFired { at, .. } => self.burst(BurstKind::Needles, at),
             ItemEvent::EnderFruitEaten { at } => {
                 self.burst(BurstKind::GoldenPuff, at);
-                self.show_message(ENDER_FRUIT_EATEN_TEXT);
+                self.show_message(ItemEvent::ender_fruit_eaten_text(at));
             }
             ItemEvent::EnderFruitAlreadyEaten => self.show_message(ENDER_FRUIT_ALREADY_EATEN_TEXT),
             ItemEvent::Slammed { power, at, .. } => {
@@ -581,11 +631,11 @@ impl Effects {
 
     /// 지금 보이는 큰 글 덩이들 ("레벨 업!", 쿵 글, 큰 문구 순서)과 큰 문구의 줄·크기.
     fn big_blocks(&self, text: &TextPainter) -> (Vec<BigBlock>, Vec<&'static str>, f32) {
-        let message_lines = self.message.map(|(m, _)| message_lines(m)).unwrap_or_default();
+        let message_lines = self.message.map(|m| message_lines(m.text)).unwrap_or_default();
         let message_fit = message_lines.iter().map(|l| text.width(l, MESSAGE_SIZE)).fold(0.0, f32::max);
-        // 돌아온 글은 두 줄이라 조금 작게 위쪽에 놓는다: 늘 자리면 폰에서 끝 글자가 "바꾸기" 버튼에 가린다
-        let two_world_lines = self.world_words_up() && message_lines.len() > 1;
-        let (max_width, want_top) = if two_world_lines { (WORLD_WORDS_WIDTH, WORLD_WORDS_TOP) } else { (MESSAGE_MAX_WIDTH, MESSAGE_Y - MESSAGE_SIZE * TEXT_ABOVE) };
+        // 저승문과 몬스터 세계의 글은 위쪽에 놓고, 두 줄이면 조금 작게 한다: 늘 자리면 폰에서 끝 글자가 "바꾸기" 버튼에 가린다
+        let want_top = if self.world_words_up() { WORLD_WORDS_TOP } else { MESSAGE_Y - MESSAGE_SIZE * TEXT_ABOVE };
+        let max_width = if self.world_words_up() && message_lines.len() > 1 { WORLD_WORDS_WIDTH } else { MESSAGE_MAX_WIDTH };
         let message_size = MESSAGE_SIZE * (max_width / message_fit.max(1.0)).min(1.0);
         let mut blocks = Vec::new();
         if self.level_up_age.is_some() {
@@ -625,7 +675,7 @@ impl Effects {
         if let Some((lines, age)) = &self.slam {
             items::draw_slam_shout(text, *age, lines, tops.next().unwrap_or(0.0), scale);
         }
-        if let Some((_, age)) = self.message {
+        if let Some(Message { age, .. }) = self.message {
             let fade = ((1.0 - age / MESSAGE_SECONDS) * 3.0).min(1.0);
             let size = message_size * scale;
             let mut baseline = tops.next().unwrap_or(0.0) + size * TEXT_ABOVE;
@@ -951,6 +1001,8 @@ fn draw_burst(text: &TextPainter, burst: &Burst, words: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT, ENDER_FRUIT_EATEN_TEXT, MONSTER_WORLD_ALL_DEFEATED_TEXT, MONSTER_WORLD_ARRIVED_TEXT};
+    use crate::logic::gathering::Material;
 
     #[test]
     fn coming_back_shows_two_messages_one_after_the_other() {
@@ -997,6 +1049,82 @@ mod tests {
         }
         seen.dedup();
         assert_eq!(seen, [event.texts(), &[CAR_OFF_TEXT]].concat());
+    }
+
+    /// 글이 모두 끝날 때까지 본 글들. 큰 글마다 위쪽 글인지도.
+    fn messages_until_quiet(e: &mut Effects) -> Vec<(&'static str, bool)> {
+        let mut seen = Vec::new();
+        for _ in 0..1800 {
+            seen.extend(e.message().map(|m| (m, e.world_words_up())));
+            e.update(1.0 / 60.0);
+        }
+        seen.dedup();
+        seen
+    }
+
+    #[test]
+    fn the_last_cube_tells_the_count_then_the_prize() {
+        let at = vec2(21_000.0, 400.0);
+        let mut e = Effects::new();
+        for event in [MonsterWorldEvent::CubeUsed { at, caught: 12 }, MonsterWorldEvent::DokkaebiCaught { at }, MonsterWorldEvent::AllDefeated { at }] {
+            e.on_monster_world(event, false);
+        }
+        assert_eq!(e.cube.catching(), 1);
+        let want = ["도깨비 12마리를 잡았어요!", MONSTER_WORLD_ALL_DEFEATED_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT];
+        assert_eq!(messages_until_quiet(&mut e), want.map(|m| (m, true)), "하나도 안 빠지고 차례로, 모두 위쪽");
+    }
+
+    #[test]
+    fn mining_a_cube_does_not_swallow_the_prize_words() {
+        let at = vec2(21_000.0, 400.0);
+        let mut e = Effects::new();
+        e.on_monster_world(MonsterWorldEvent::AllDefeated { at }, false);
+        e.update(0.5);
+        e.on_monster_world(MonsterWorldEvent::CubeMined { at }, false);
+        e.on_monster_world(MonsterWorldEvent::OrePicked { what: Material::Gold, at }, false);
+        let seen: Vec<&str> = messages_until_quiet(&mut e).into_iter().map(|(m, _)| m).collect();
+        assert_eq!(seen, [MONSTER_WORLD_ALL_DEFEATED_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, "도깨비 골 큐브를 캤어요!"]);
+    }
+
+    #[test]
+    fn everything_after_coming_back_stays_high_bug_052() {
+        let at = vec2(300.0, 400.0);
+        let mut e = Effects::new();
+        e.on_item_event(ItemEvent::CarOff);
+        e.on_monster_world(MonsterWorldEvent::LeftOresPutInBag { count: 7 }, false);
+        e.on_monster_world(MonsterWorldEvent::Returned { at }, false);
+        let want: Vec<(&str, bool)> = MonsterWorldEvent::Returned { at }.texts().iter().copied().chain([CAR_OFF_TEXT, "남은 광석 7개도 가방에 넣었어요"]).map(|m| (m, true)).collect();
+        assert_eq!(messages_until_quiet(&mut e), want);
+
+        let mut cleared = Effects::new();
+        cleared.on_monster_world(MonsterWorldEvent::LeftOresPutInBag { count: 7 }, true);
+        cleared.on_monster_world(MonsterWorldEvent::Returned { at }, true);
+        assert!(messages_until_quiet(&mut cleared).is_empty(), "클리어 화면을 가리지 않는다");
+
+        let mut usual_morning = Effects::new();
+        usual_morning.on_item_event(ItemEvent::CarOff);
+        assert_eq!(messages_until_quiet(&mut usual_morning), [(CAR_OFF_TEXT, false)], "보통 아침은 전과 같다");
+    }
+
+    #[test]
+    fn gate_words_go_high_and_the_tag_rests_bug_051() {
+        let mut e = Effects::new();
+        e.on_gate_opened(vec2(1000.0, 360.0));
+        assert!(e.world_words_up() && e.message() == Some(GATE_OPENED_TEXT));
+        // 두 줄 미션 말풍선 아래에 놓아도 문(위 끝 294)을 가리지 않는다
+        let block = BigBlock { want_top: WORLD_WORDS_TOP, height: line_height(MESSAGE_SIZE), width: 500.0 };
+        let info = crate::view::mission::says_rect(600.0, 2).bottom() + INFO_GAP;
+        let (tops, scale) = stack_big_texts(&[block], info, None);
+        assert!(tops[0] >= info && tops[0] + block.height * scale < crate::config::GROUND_Y - crate::config::GATE_HEIGHT, "{tops:?}");
+    }
+
+    #[test]
+    fn ender_fruit_words_fit_the_place_bug_050() {
+        let mut e = Effects::new();
+        e.on_item_event(ItemEvent::EnderFruitEaten { at: vec2(300.0, 400.0) });
+        assert_eq!(e.message(), Some(ENDER_FRUIT_EATEN_TEXT));
+        e.on_item_event(ItemEvent::EnderFruitEaten { at: vec2(crate::config::MONSTER_WORLD_ARRIVAL_X, 400.0) });
+        assert_eq!(e.message(), Some(ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT));
     }
 
     #[test]
@@ -1205,9 +1333,9 @@ mod tests {
     fn miss_and_weapon_messages_show_then_go_away() {
         let mut e = Effects::new();
         e.on_miss_found(Vec2::ZERO);
-        assert_eq!(e.message.map(|m| m.0), Some(MISS_FOUND_TEXT));
+        assert_eq!(e.message.map(|m| m.text), Some(MISS_FOUND_TEXT));
         e.show_message(Weapon::Gun.picked_text());
-        assert_eq!(e.message.map(|m| m.0), Some(Weapon::Gun.picked_text()), "새 문구로 바뀐다");
+        assert_eq!(e.message.map(|m| m.text), Some(Weapon::Gun.picked_text()), "새 문구로 바뀐다");
         e.on_citizen_popped(Vec2::ZERO);
         assert_eq!(e.bursts.len(), 2);
         e.update(MESSAGE_SECONDS);

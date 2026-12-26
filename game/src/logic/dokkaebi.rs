@@ -13,7 +13,7 @@ use super::player::Facing;
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
     DOKKAEBI_CLUB_REACH, DOKKAEBI_CLUB_REST_SECONDS, DOKKAEBI_CLUB_START_DISTANCE, DOKKAEBI_CLUB_WINDUP_SECONDS,
-    DOKKAEBI_GAP_SPARE, DOKKAEBI_MAX_CLUBS_UP, DOKKAEBI_MIN_GAP, DOKKAEBI_HEIGHT, DOKKAEBI_HIT_FLASH_SECONDS, DOKKAEBI_HP, DOKKAEBI_HP_GROWS_WITH_DAYS, DOKKAEBI_WALK_SPEED, DOKKAEBI_WIDTH,
+    DOKKAEBI_GAP_SPARE, DOKKAEBI_LOOK_HOLD_SECONDS, DOKKAEBI_MAX_CLUBS_UP, DOKKAEBI_MIN_GAP, DOKKAEBI_HEIGHT, DOKKAEBI_HIT_FLASH_SECONDS, DOKKAEBI_HP, DOKKAEBI_HP_GROWS_WITH_DAYS, DOKKAEBI_WALK_SPEED, DOKKAEBI_WIDTH,
 };
 use macroquad::math::{Rect, Vec2};
 
@@ -38,7 +38,12 @@ pub struct Dokkaebi {
     /// 독약 포션의 독 (US-071).
     pub poison: Poison,
     /// 걷고 싶지만 앞이 막혔거나 차례를 기다리느라 제자리에 서 있으면 true. 화면은 걷는 그림 대신 선 그림을 쓴다.
+    /// 그림이 움찔하지 않게 한 번 바뀌면 `DOKKAEBI_LOOK_HOLD_SECONDS` 동안은 그대로다. 걷는 규칙은 이것을 보지 않는다.
     pub is_waiting: bool,
+    /// 멈추지 않고 이어서 걸은 시간.
+    seconds_walked: f32,
+    /// `is_waiting`이 바뀐 뒤 지난 시간.
+    seconds_since_look_changed: f32,
     seconds_in_state: f32,
     hit_flash_seconds_left: f32,
 }
@@ -60,6 +65,8 @@ impl Dokkaebi {
             facing: Facing::Right,
             poison: Poison::default(),
             is_waiting: false,
+            seconds_walked: 0.0,
+            seconds_since_look_changed: DOKKAEBI_LOOK_HOLD_SECONDS,
             seconds_in_state: 0.0,
             hit_flash_seconds_left: 0.0,
         }
@@ -107,6 +114,24 @@ impl Dokkaebi {
     fn change_state(&mut self, state: DokkaebiState) {
         self.state = state;
         self.seconds_in_state = 0.0;
+        // 방망이를 들거나 쉴 때는 다른 그림이라, 다시 걸을 때 처음부터 고른다.
+        self.is_waiting = false;
+        self.seconds_walked = 0.0;
+        self.seconds_since_look_changed = DOKKAEBI_LOOK_HOLD_SECONDS;
+    }
+
+    /// 이번 `step`초에 걸었는지 서 있었는지 보고 `is_waiting`을 정한다 (REVIEW-039 4번).
+    /// 바뀐 지 얼마 안 되었으면 그대로 두고, 선 그림에서 걷는 그림으로는 그만큼 이어서 걸었을 때만 바꾼다.
+    fn choose_look(&mut self, step: f32, stood_still: bool) {
+        self.seconds_walked = if stood_still { 0.0 } else { self.seconds_walked + step };
+        self.seconds_since_look_changed += step;
+        let may_change = self.seconds_since_look_changed >= DOKKAEBI_LOOK_HOLD_SECONDS;
+        let walked_enough = self.seconds_walked >= DOKKAEBI_LOOK_HOLD_SECONDS;
+        let wants_change = if self.is_waiting { walked_enough } else { stood_still };
+        if may_change && wants_change {
+            self.is_waiting = !self.is_waiting;
+            self.seconds_since_look_changed = 0.0;
+        }
     }
 
     /// 플레이어가 방망이를 들기 시작할 만큼 가까우면 true (몸 앞뒤 `DOKKAEBI_CLUB_START_DISTANCE` 안, 같은 높이).
@@ -131,7 +156,6 @@ impl Dokkaebi {
     /// 짧은 시간 `step` 동안 움직이기. 이번에 방망이를 내리쳤고 그게 플레이어에게 닿았으면 `ClubStruck`을 `events`에 넣고
     /// true를 돌려준다. (닿지 않아도 내리친 순간은 `ClubStruck`이 온다. `hit_player`로 구별한다.)
     fn step_among(&mut self, step: f32, player_rect: Rect, orders: Orders, world: &World, events: &mut Vec<CombatEvent>) -> bool {
-        self.is_waiting = false;
         self.hit_flash_seconds_left = (self.hit_flash_seconds_left - step).max(0.0);
         self.seconds_in_state += step;
         let player_x = player_rect.center().x;
@@ -143,12 +167,12 @@ impl Dokkaebi {
                 if is_close && orders.may_raise_club {
                     self.change_state(DokkaebiState::RaisingClub);
                 } else if is_close {
-                    self.is_waiting = true;
+                    self.choose_look(step, true);
                 } else {
                     let longest_move = DOKKAEBI_WALK_SPEED * step;
                     let x_before = self.pos.x;
                     self.pos.x = walk_x(self.rect(), orders.goal_x, longest_move, world);
-                    self.is_waiting = shortest_dx(x_before, self.pos.x).abs() < longest_move / 2.0;
+                    self.choose_look(step, shortest_dx(x_before, self.pos.x).abs() < longest_move / 2.0);
                 }
                 false
             }

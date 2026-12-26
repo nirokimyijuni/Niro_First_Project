@@ -14,7 +14,8 @@ use super::gate::{CantOpenGate, Gate};
 use super::gathering::{Gathering, Material, Mineable};
 use super::math::{MathQuiz, MathResult};
 use super::miss::Miss;
-use super::monster_world::{dokkaebi_spots, free_spot_to_return, MonsterWorld, MonsterWorldEvent};
+use super::monster::SeededRandom;
+use super::monster_world::{dokkaebi_spots, free_spot_to_return, MonsterWorld, MonsterWorldEvent, RainOre};
 use super::mission::{Mission, MissionEvent, MissionKind, Missions};
 use super::player::{Facing, Player, PlayerInput};
 use super::practice::{practice_spawn_x, PracticeEvent, PracticeMonster};
@@ -27,6 +28,8 @@ use crate::config::{
     ANTENNA_BUTTON_TEXT, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
     DOKKAEBI_COIN_DROP, DOKKAEBI_QA_SPAWN_DISTANCE, GATE_ENTER_BUTTON_TEXT, GATE_FIRST_DAY,
     MONSTER_WORLD_ARRIVAL_X, MONSTER_WORLD_QA_SECONDS_BEFORE_MORNING, MONSTER_WORLD_RETURN_SAFE_SECONDS,
+    CUBE_CATCH_MOST, CUBE_CATCH_RANGE, CUBE_COUNT, CUBE_SEED_MIX, DEV_FAST_FORWARD_SCALE, ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT,
+    ENDER_FRUIT_EATEN_TEXT, MONSTER_WORLD_BORDER_X, MONSTER_WORLD_FAST_FORWARD_SCALE,
     CAVE_AWAY_Y, CAVE_ENTER_BUTTON_TEXT, CAVE_ENTRANCE_X, CAVE_EXIT_BUTTON_TEXT, CAVE_NAME, CAVE_OPEN_AT_NIGHT, CRAFTING_PAUSES_GAME,
     DAYS_TO_CLEAR, MATH_ITEMS_PER_QUESTION, MINE_BUTTON_TEXT, MINE_REACH, PLAYER_HEIGHT, PLAYER_SPAWN_X,
     PLAYER_WIDTH, GUN_REACH_MAX_FROM_FRONT, SCORE_PER_COIN, SCORE_PER_LEVEL_UP, SCORE_PER_MONSTER, WORKBENCH_BUTTON_TEXT, HEALTH_POTION_HEAL,
@@ -131,6 +134,17 @@ pub enum ItemEvent {
     Slammed { power: SlamPower, at: Vec2, monsters: u32, diamonds: u32 },
 }
 
+impl ItemEvent {
+    /// `EnderFruitEaten`의 글. 해변은 바닷가로 가라고 하고, 몬스터 세계는 어디서나 되니 그 자리에서 하라고 한다 (BUG-050).
+    pub fn ender_fruit_eaten_text(at: Vec2) -> &'static str {
+        if at.x > MONSTER_WORLD_BORDER_X {
+            ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT
+        } else {
+            ENDER_FRUIT_EATEN_TEXT
+        }
+    }
+}
+
 /// E 키와 캐기 버튼으로 쓰는 것 (임시-17, 임시-36). 번호는 `gathering.trees`·`gathering.ore_lumps` 순서다.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Usable {
@@ -145,13 +159,15 @@ pub enum Usable {
     Antenna,
     /// 열린 저승문의 입구 (US-153). 자리는 `Game::gate_here`의 `Gate::door`.
     Gate,
+    /// 몬스터 세계의 도깨비 골 큐브 (US-155). 번호는 `Game::cubes_here` 순서다.
+    Cube(usize),
 }
 
 impl Usable {
     /// 폰 버튼에 쓰는 글 (임시-36).
     pub fn button_text(self) -> &'static str {
         match self {
-            Usable::Tree(_) | Usable::OreLump(_) => MINE_BUTTON_TEXT,
+            Usable::Tree(_) | Usable::OreLump(_) | Usable::Cube(_) => MINE_BUTTON_TEXT,
             Usable::CaveEntrance => CAVE_ENTER_BUTTON_TEXT,
             Usable::CaveExit => CAVE_EXIT_BUTTON_TEXT,
             Usable::Workbench => WORKBENCH_BUTTON_TEXT,
@@ -216,6 +232,8 @@ pub struct Game {
     /// 주인공이 몬스터 세계에 있으면 Some (US-153). 이때 `player`는 `monster_world.ground` 좌표이고 원래 맵은 멈춰 있다. `in_cave`와 함께일 수 없다.
     monster_world: Option<MonsterWorld>,
     monster_world_events: Vec<MonsterWorldEvent>,
+    /// 큐브 자리만 뽑는 주사위 (US-155). 몬스터 세계에 들어갈 때만 굴린다.
+    cube_random: SeededRandom,
 }
 
 impl Game {
@@ -249,6 +267,7 @@ impl Game {
             gate: None,
             monster_world: None,
             monster_world_events: Vec::new(),
+            cube_random: SeededRandom::new(seed ^ CUBE_SEED_MIX),
             gathering: Gathering::on_world(&world, &cave_world, seed),
             crafting: Crafting::default(),
             in_cave: false,
@@ -273,6 +292,18 @@ impl Game {
             clock: Clock::new(),
             wallet: Wallet::new(),
             combat: Combat::new(seed),
+        }
+    }
+
+    /// 지금 `update_with_time_scale`에 넣을 시계 배속. 빨리감기가 꺼져 있으면 어디서나 1이고,
+    /// 켜져 있으면 몬스터 세계에서만 천천히 간다 (D132). 화면이 갑옷 남은 시간을 실제 시간으로 바꿀 때도 이것을 쓴다.
+    pub fn time_scale(&self, fast_forward: bool) -> f32 {
+        if !fast_forward {
+            1.0
+        } else if self.is_in_monster_world() {
+            MONSTER_WORLD_FAST_FORWARD_SCALE
+        } else {
+            DEV_FAST_FORWARD_SCALE
         }
     }
 
@@ -741,8 +772,11 @@ impl Game {
         if self.is_over() || self.math.is_open() || self.crafting.is_open() || self.shop.is_open() || self.in_cave {
             return None;
         }
+        if self.usable_in_reach().is_some() {
+            return None;
+        }
         if !self.is_in_monster_world() {
-            if !self.world.is_long_map() || self.usable_in_reach().is_some() {
+            if !self.world.is_long_map() {
                 return None;
             }
             let x = self.player.rect().center().x.rem_euclid(self.world.width);
@@ -856,11 +890,18 @@ impl Game {
     }
 
     /// 상점 물건을 살 수 없는 이유. 살 수 있으면 None이다.
-    /// 신고 있는 스케이트는 다시 사지 않는다. 갑옷과 포션은 언제나 또 살 수 있다.
+    /// 신고 있는 스케이트는 다시 사지 않는다. 포션은 언제나 또 살 수 있고, 갑옷은 더 오래 남은 다이아레어라이트 갑옷을 입고 있을 때만 못 산다.
     pub fn why_cant_buy(&self, item: ShopItem) -> Option<CantBuy> {
         let already_have = item == ShopItem::Skates && self.shop.has_skates();
+        let has_better_armor = match item {
+            ShopItem::RainbowArmor => self.shop.has_better_armor_than(Armor::Rainbow),
+            ShopItem::DiamondArmor => self.shop.has_better_armor_than(Armor::Diamond),
+            _ => false,
+        };
         if already_have {
             Some(CantBuy::AlreadyHave)
+        } else if has_better_armor {
+            Some(CantBuy::BetterArmorOn)
         } else if self.wallet.coins() < item.price() {
             Some(CantBuy::NotEnoughCoins)
         } else {
@@ -955,14 +996,16 @@ impl Game {
     /// 거리가 같으면 바라보는 쪽을 먼저 쓴다.
     /// 판이 끝났거나 수학 문제·제작대가 열려 있으면 None이다. 폰 버튼은 Some일 때만 보인다 (글은 `button_text`).
     pub fn usable_in_reach(&self) -> Option<Usable> {
-        if self.is_over() || self.math.is_open() || self.crafting.is_open() || self.shop.is_open() || self.is_in_monster_world() {
+        if self.is_over() || self.math.is_open() || self.crafting.is_open() || self.shop.is_open() {
             return None;
         }
         let ready = |list: &[Mineable]| -> Vec<(usize, Rect)> {
             list.iter().enumerate().filter(|(_, m)| m.is_ready()).map(|(index, m)| (index, m.rect)).collect()
         };
         let mut spots: Vec<(Usable, Rect)> = Vec::new();
-        if self.in_cave {
+        if self.is_in_monster_world() {
+            spots.extend(self.cubes_here().iter().enumerate().map(|(i, rect)| (Usable::Cube(i), *rect)));
+        } else if self.in_cave {
             spots.push((Usable::CaveExit, self.cave_world.cave_exit()));
             spots.extend(ready(&self.gathering.ore_lumps).into_iter().map(|(i, rect)| (Usable::OreLump(i), rect)));
         } else {
@@ -1006,7 +1049,7 @@ impl Game {
 
     fn use_thing(&mut self, thing: Usable) {
         match thing {
-            Usable::Tree(index) | Usable::OreLump(index) => self.gathering.start_mining(index),
+            Usable::Tree(index) | Usable::OreLump(index) | Usable::Cube(index) => self.gathering.start_mining(index),
             Usable::CaveEntrance if self.cave_is_open() => {
                 self.in_cave = true;
                 let exit_x = self.cave_world.cave_exit().center().x;
@@ -1062,7 +1105,9 @@ impl Game {
         self.mine_was_held = self.mine_held;
 
         let got_hurt = happened.iter().any(|e| matches!(e, GameEvent::Combat(CombatEvent::PlayerHurt { .. })));
-        if !self.mine_held || got_hurt || self.is_over() || self.math.is_open() {
+        // 큐브는 도깨비가 몰려오는 가운데 캐므로 맞아도 이어서 캔다 (US-155). 몬스터 세계에서 캘 것은 큐브뿐이다.
+        let hit_stops_mining = got_hurt && !self.is_in_monster_world();
+        if !self.mine_held || hit_stops_mining || self.is_over() || self.math.is_open() {
             self.gathering.stop_mining();
             return;
         }
@@ -1074,12 +1119,19 @@ impl Game {
         if newly_pressed {
             if let Some(thing) = self.usable_in_reach() {
                 self.use_thing(thing);
-                if !matches!(thing, Usable::Tree(_) | Usable::OreLump(_)) {
+                if !matches!(thing, Usable::Tree(_) | Usable::OreLump(_) | Usable::Cube(_)) {
                     return;
                 }
             }
         }
-        let mined = self.gathering.keep_mining(dt, self.in_cave, self.player.rect());
+        let body = self.player.rect();
+        if let Some(monster_world) = &mut self.monster_world {
+            if let Some(at) = self.gathering.keep_mining_cube(dt, &mut monster_world.cubes, body) {
+                self.monster_world_events.push(MonsterWorldEvent::CubeMined { at });
+            }
+            return;
+        }
+        let mined = self.gathering.keep_mining(dt, self.in_cave, body);
         if let Some((what, at)) = mined {
             self.gather_events.push(GatherEvent::Mined { what, at });
             // 다 캔 것만 센다. 어떤 광물이 나와도 1이다 (임시-52).
@@ -1191,7 +1243,7 @@ impl Game {
     }
 
     /// 주운 깜짝 아이템을 상점에서 산 것·만든 것과 똑같이 넣는다. 무기는 손에 든다 (미스 무기처럼).
-    /// 스케이트·갑옷은 바로 신고 입고, 자동차는 바로 탄다. 이미 가진 하나뿐인 것이면 그대로다.
+    /// 스케이트·갑옷은 바로 신고 입고, 자동차는 바로 탄다. 이미 가진 하나뿐인 것이거나 입은 갑옷이 더 좋으면 그대로다.
     fn get_surprise_item(&mut self, item: SurpriseItem) {
         let bag = &mut self.gathering.bag;
         match item {
@@ -1208,8 +1260,12 @@ impl Game {
             SurpriseItem::HealthPotion => self.shop.add_potion(Potion::Health),
             SurpriseItem::PoisonPotion => self.shop.add_potion(Potion::Poison),
             SurpriseItem::Skates => self.shop.put_on_skates_when(self.clock.is_night()),
-            SurpriseItem::RainbowArmor => self.shop.put_on_armor(Armor::Rainbow),
-            SurpriseItem::DiamondArmor => self.shop.put_on_armor(Armor::Diamond),
+            SurpriseItem::RainbowArmor | SurpriseItem::DiamondArmor => {
+                let armor = if item == SurpriseItem::RainbowArmor { Armor::Rainbow } else { Armor::Diamond };
+                if !self.shop.has_better_armor_than(armor) {
+                    self.shop.put_on_armor(armor);
+                }
+            }
             SurpriseItem::SyringeGun => bag.syringe_guns += 1,
             SurpriseItem::EnderFruit => bag.ender_fruits += 1,
             SurpriseItem::Car => bag.riding_car = true,
@@ -1521,7 +1577,7 @@ impl Game {
         let Some(gate) = self.gate_here() else {
             return;
         };
-        let monster_world = MonsterWorld::new(gate.opened_from_x);
+        let monster_world = MonsterWorld::new(gate.opened_from_x, &mut self.cube_random);
         self.gathering.stop_mining();
         self.combat.day_number = self.clock.day_number();
         self.combat.meet_dokkaebis(&dokkaebi_spots(), monster_world.ground.ground_y);
@@ -1532,10 +1588,21 @@ impl Game {
     }
 
     /// 아침이 되어 저승문을 열었던 자리로 돌아온다. 막혔으면 가장 가까운 빈 땅이고, 잠깐 다치지 않는다 (임시-226).
+    /// 못 주운 광석은 가방에 들어온다 (US-158).
     fn return_from_monster_world(&mut self) {
+        // 마지막 도깨비가 바로 앞 프레임의 쿵이나 주사기총으로 없어졌으면 상은 여기서 받는다.
+        self.reward_when_all_dokkaebis_are_gone();
         let Some(monster_world) = self.monster_world.take() else {
             return;
         };
+        for ore in &monster_world.ores {
+            self.gathering.bag.add(ore.what);
+        }
+        if !monster_world.ores.is_empty() {
+            self.monster_world_events.push(MonsterWorldEvent::LeftOresPutInBag { count: monster_world.ores.len() as u32 });
+        }
+        // 큐브를 캐던 번호로 원래 맵의 나무를 이어서 캐지 않게 한다.
+        self.gathering.stop_mining();
         self.combat.dokkaebis.list.clear();
         self.put_player_on_ground(free_spot_to_return(&self.world, monster_world.opened_from_x));
         self.player.pos.x = self.world.wrap_x(self.player.pos.x);
@@ -1543,7 +1610,7 @@ impl Game {
         self.monster_world_events.push(MonsterWorldEvent::Returned { at: self.player.rect().center() });
     }
 
-    /// 몬스터 세계의 한 프레임: 공격과 도깨비만 있다. 원래 맵의 몬스터·미스·무기·시민과 기다리는 문제는 그대로 멈춰 있다.
+    /// 몬스터 세계의 한 프레임: 공격과 도깨비, 떨어진 광석 줍기만 있다. 원래 맵의 몬스터·미스·무기·시민과 기다리는 문제는 그대로 멈춰 있다.
     fn fight_in_monster_world(&mut self, input: &PlayerInput, dt: f32, events: &mut Vec<GameEvent>) {
         let body = self.player.rect();
         let mut happened = Vec::new();
@@ -1555,16 +1622,128 @@ impl Game {
         }
         self.drop_dokkaebi_coins(&happened, events);
         events.extend(happened.into_iter().map(GameEvent::Combat));
-        self.tell_when_all_dokkaebis_are_gone();
+        self.reward_when_all_dokkaebis_are_gone();
+        self.pick_rain_ores(dt);
     }
 
-    fn tell_when_all_dokkaebis_are_gone(&mut self) {
+    /// 도깨비 60마리 상 (US-158): 잡았든 쓰러뜨렸든 모두 없어지면 한 번 들어온 동안 한 번만 광석 비가 내리고 갑옷이 가방에 들어온다.
+    fn reward_when_all_dokkaebis_are_gone(&mut self) {
         let all_gone = self.combat.dokkaebis.list.is_empty() && !self.combat.health.is_down();
         let at = self.player.rect().center();
         if let Some(monster_world) = self.monster_world.as_mut().filter(|m| all_gone && !m.all_defeated_told) {
             monster_world.all_defeated_told = true;
+            monster_world.start_ore_rain(at.x);
+            self.gathering.bag.dia_rarelite_armors += 1;
             self.monster_world_events.push(MonsterWorldEvent::AllDefeated { at });
         }
+    }
+
+    /// 광석 비를 `dt`초 떨어뜨리고, 땅에 놓인 것에 닿으면 가방에 넣는다. 쓰러졌으면 멈춘다.
+    fn pick_rain_ores(&mut self, dt: f32) {
+        if self.combat.health.is_down() {
+            return;
+        }
+        let body = self.player.rect();
+        let Some(monster_world) = self.monster_world.as_mut() else {
+            return;
+        };
+        for ore in monster_world.drop_and_pick_ores(dt, body) {
+            self.gathering.bag.add(ore.what);
+            self.monster_world_events.push(MonsterWorldEvent::OrePicked { what: ore.what, at: ore.rect.center() });
+        }
+    }
+
+    /// 몬스터 세계 땅에 놓인 도깨비 골 큐브들의 네모. 몬스터 세계가 아니면 비어 있다.
+    /// 땅이 옆으로 이어지니 화면은 `nearest_copy`로 가까운 자리에 그린다.
+    pub fn cubes_here(&self) -> &[Rect] {
+        self.monster_world.as_ref().map_or(&[], |monster_world| &monster_world.cubes)
+    }
+
+    /// 떨어지는 중이거나 땅에 놓인 광석들 (US-158). 화면은 큐브처럼 `nearest_copy`로 그린다.
+    pub fn rain_ores_here(&self) -> &[RainOre] {
+        self.monster_world.as_ref().map_or(&[], |monster_world| &monster_world.ores)
+    }
+
+    /// 도깨비 골 큐브를 지금 쓸 수 없는 이유 (US-155). 쓸 수 있으면 None이다.
+    /// 창이 열렸거나 판이 끝났을 때도 None이다: 그때는 안내 글 없이 아무 일도 없다 (`why_cant_use`와 같다).
+    pub fn why_cant_use_cube(&self) -> Option<CantUse> {
+        if !self.can_use_potion_now() {
+            None
+        } else if self.gathering.bag.cubes == 0 {
+            Some(CantUse::NoneLeft)
+        } else if !self.is_in_monster_world() {
+            Some(CantUse::OnlyInMonsterWorld)
+        } else if !self.combat.any_dokkaebi_near(self.player.rect().center(), CUBE_CATCH_RANGE) {
+            Some(CantUse::NoDokkaebiNear)
+        } else {
+            None
+        }
+    }
+
+    /// 도깨비 골 큐브를 쓴다 (US-155): 둘레의 도깨비가 가까운 순서로 `CUBE_CATCH_MOST`마리까지 큐브에 들어가 가방에 모인다.
+    /// 코인·경험치·점수는 없다. 쓰였으면 큐브가 하나 줄고 `CubeUsed`와 `DokkaebiCaught`들이 오고 true. 못 쓰면 그대로 false.
+    pub fn use_cube(&mut self) -> bool {
+        if !self.can_use_potion_now() || self.why_cant_use_cube().is_some() {
+            return false;
+        }
+        let at = self.player.rect().center();
+        let spots = self.combat.catch_dokkaebis(at, CUBE_CATCH_RANGE, CUBE_CATCH_MOST);
+        let caught = spots.len() as u32;
+        self.gathering.bag.cubes -= 1;
+        self.gathering.bag.caught_dokkaebis += caught;
+        self.monster_world_events.push(MonsterWorldEvent::CubeUsed { at, caught });
+        self.monster_world_events.extend(spots.into_iter().map(|at| MonsterWorldEvent::DokkaebiCaught { at }));
+        self.reward_when_all_dokkaebis_are_gone();
+        true
+    }
+
+    /// 가방의 다이아레어라이트 갑옷을 지금 입을 수 없는 이유 (US-158): 없거나, 벌써 입고 있다. 상점 갑옷을 입고 있으면 바꿔 입을 수 있다.
+    /// 창이 열렸거나 판이 끝났을 때도 None이다 (`why_cant_use`와 같다).
+    pub fn why_cant_wear_dia_rarelite_armor(&self) -> Option<CantUse> {
+        if !self.can_use_potion_now() {
+            None
+        } else if self.shop.armor() == Some(Armor::DiaRarelite) {
+            Some(CantUse::AlreadyWearing)
+        } else if self.gathering.bag.dia_rarelite_armors == 0 {
+            Some(CantUse::NoneLeft)
+        } else {
+            None
+        }
+    }
+
+    /// 가방의 다이아레어라이트 갑옷을 입는다 (US-158). 상점 갑옷처럼 입고 있던 갑옷은 바뀌고 시간은 새로 시작한다.
+    /// 입었으면 한 벌 줄고 true. 없거나, 벌써 입고 있거나, 창이 열렸거나 판이 끝났으면 그대로 false.
+    pub fn wear_dia_rarelite_armor(&mut self) -> bool {
+        if !self.can_use_potion_now() || self.why_cant_wear_dia_rarelite_armor().is_some() {
+            return false;
+        }
+        self.gathering.bag.dia_rarelite_armors -= 1;
+        self.shop.put_on_armor(Armor::DiaRarelite);
+        self.combat.health.set_armored(true);
+        true
+    }
+
+    /// 큐브 `CUBE_COUNT`개를 가방에 넣는다 (`?qa` 전용). 판이 끝났으면 아무 일 없이 false다.
+    pub fn put_cubes_in_bag(&mut self) -> bool {
+        if self.is_over() {
+            return false;
+        }
+        self.gathering.bag.cubes += CUBE_COUNT as u32;
+        true
+    }
+
+    /// 몬스터 세계에서 가장 가까운 도깨비 한 마리만 남긴다 (`?qa` 전용). 없어진 도깨비는 잡은 것도 쓰러뜨린 것도 아니다.
+    /// 몬스터 세계가 아니거나, 남은 도깨비가 없거나, 판이 끝났으면 아무 일 없이 false다.
+    pub fn leave_only_one_dokkaebi(&mut self) -> bool {
+        if !self.is_in_monster_world() || self.is_over() || self.combat.dokkaebis.list.is_empty() {
+            return false;
+        }
+        let x = self.player.rect().center().x;
+        let away = |body: Rect| shortest_dx(x, body.center().x).abs();
+        let list = &mut self.combat.dokkaebis.list;
+        list.sort_by(|a, b| away(a.rect()).total_cmp(&away(b.rect())));
+        list.truncate(1);
+        true
     }
 
     /// 바로 몬스터 세계로 간다 (`?qa` 전용): 저승문을 열 수 있는 밤으로 가서, 문이 없으면 열고 들어간다.

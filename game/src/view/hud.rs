@@ -9,6 +9,7 @@
 
 use super::assets::{face_source, Assets, ItemPicture, M6Art};
 use super::coin::draw_coin;
+use super::cube::{draw_picture, CubePicture};
 use super::items::draw_item_picture;
 use super::screen::VIRTUAL_WIDTH;
 use super::shop::{armor_time_text, draw_armor, draw_pocket, draw_skates, Pocket};
@@ -304,7 +305,10 @@ fn draw_effect(text: &TextPainter, art: &M6Art, effect: &Effect, x: f32, t: f32)
         Effect::Car => draw_item_picture(art, ItemPicture::Car, c, EFFECT_ICON * 1.2),
         Effect::Skates => draw_skates(c, EFFECT_ICON),
         Effect::Armor(armor, time) => {
-            draw_armor(*armor, c, EFFECT_ICON, t);
+            match armor {
+                Armor::DiaRarelite => draw_picture(&art.cube, CubePicture::Armor, c - vec2(3.0, 0.0), 1.0),
+                Armor::Diamond | Armor::Rainbow => draw_armor(*armor, c, EFFECT_ICON, t),
+            }
             text.left(time, x + EFFECT_SLOT + 4.0, ROW_MID_Y + 8.0, ARMOR_TIME_TEXT, WHITE);
         }
         Effect::EnderPower => {

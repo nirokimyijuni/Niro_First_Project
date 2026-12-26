@@ -413,7 +413,7 @@ pub fn sfx_for_buy(result: &Result<(), CantBuy>) -> Option<Sfx> {
     match result {
         Ok(()) => Some(Sfx::ShopTrade),
         Err(CantBuy::NotEnoughCoins) => Some(Sfx::NotEnoughCoins),
-        Err(CantBuy::AlreadyHave) => None,
+        Err(CantBuy::AlreadyHave | CantBuy::BetterArmorOn) => None,
     }
 }
 

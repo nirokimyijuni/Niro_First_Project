@@ -6,7 +6,7 @@
 use super::hud::draw_pill;
 use super::screen::{VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::text::TextPainter;
-use crate::config::{DAYS_TO_CLEAR, MONSTER_WORLD_QA_BLOCKED_TEXT};
+use crate::config::{DAYS_TO_CLEAR, MONSTER_WORLD_QA_BLOCKED_TEXT, USE_ONLY_IN_MONSTER_WORLD_TEXT};
 use crate::logic::antenna::AntennaPlace;
 use crate::logic::english::EnglishQuestionMaker;
 use crate::logic::math::{MathQuestionMaker, MathQuiz};
@@ -34,7 +34,7 @@ const DICE_TRIES: u32 = 2000;
 
 /// 오른쪽 "QA" 표: 정보판과 곡괭이 안내 상자보다 아래, 폰 버튼·조이스틱과 먼 곳 (BUG-031).
 /// 상점·문제·제작대·멈춤 창이 열려 있으면 그리지도 받지도 않는다 (창의 칸·버튼을 가리지 않게).
-pub const QA_BADGE: Rect = Rect::new(VIRTUAL_WIDTH - 104.0, 248.0, 92.0, 52.0);
+pub const QA_BADGE: Rect = Rect::new(VIRTUAL_WIDTH - 104.0, 228.0, 92.0, 48.0);
 const PANEL: Rect = Rect::new(80.0, 12.0, 800.0, 516.0);
 const CELL_W: f32 = 244.0;
 const CELL_H: f32 = 50.0;
@@ -76,11 +76,15 @@ pub enum QaAction {
     ToMonsterWorld,
     /// 06:00 바로 앞으로 간다 (US-157). 몬스터 세계에 있으면 곧 돌아온다
     BeforeMorning,
+    /// 도깨비 골 큐브 3개를 가방에 넣는다 (US-155)
+    Cubes,
+    /// 가장 가까운 도깨비 한 마리만 남긴다 (US-158)
+    OneDokkaebi,
 }
 
 impl QaAction {
     /// 숫자 키 순서 (1~9, 0)
-    pub const ALL: [QaAction; 22] = [
+    pub const ALL: [QaAction; 24] = [
         QaAction::Coins,
         QaAction::Materials,
         QaAction::Items,
@@ -103,6 +107,8 @@ impl QaAction {
         QaAction::GateNight,
         QaAction::ToMonsterWorld,
         QaAction::BeforeMorning,
+        QaAction::Cubes,
+        QaAction::OneDokkaebi,
     ];
 
     pub fn label(self) -> &'static str {
@@ -129,6 +135,8 @@ impl QaAction {
             QaAction::GateNight => "저승문 밤으로",
             QaAction::ToMonsterWorld => "몬스터 세계로",
             QaAction::BeforeMorning => "아침 바로 전으로",
+            QaAction::Cubes => "큐브 3개",
+            QaAction::OneDokkaebi => "도깨비 한 마리만",
         }
     }
 
@@ -299,6 +307,12 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
         QaAction::BeforeMorning => {
             game.go_to_just_before_morning();
         }
+        QaAction::Cubes => {
+            game.put_cubes_in_bag();
+        }
+        QaAction::OneDokkaebi => {
+            game.leave_only_one_dokkaebi();
+        }
         quiz => {
             if let Some(kind) = quiz.quiz_kind() {
                 open_puzzle(game, kind);
@@ -308,8 +322,11 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
     None
 }
 
-/// 단축을 하기 전에 막히는 칸이면 그 까닭 (몬스터 세계에서 원래 맵 칸).
+/// 단축을 하기 전에 막히는 칸이면 그 까닭 (몬스터 세계에서 원래 맵 칸, 원래 맵에서 몬스터 세계 칸).
 pub fn why_blocked(game: &Game, action: QaAction) -> Option<&'static str> {
+    if action == QaAction::OneDokkaebi && !game.is_in_monster_world() {
+        return Some(USE_ONLY_IN_MONSTER_WORLD_TEXT);
+    }
     (game.is_in_monster_world() && action.needs_the_map()).then_some(MONSTER_WORLD_QA_BLOCKED_TEXT)
 }
 
@@ -450,6 +467,18 @@ mod tests {
             let nearest = vec2(b.center.x.clamp(QA_BADGE.x, QA_BADGE.right()), b.center.y.clamp(QA_BADGE.y, QA_BADGE.bottom()));
             assert!(nearest.distance(b.center) > b.radius + 8.0, "{:?} 버튼과 떨어져 있다", b.kind);
         }
+    }
+
+    #[test]
+    fn cube_shortcuts_fill_the_bag_and_leave_one_dokkaebi() {
+        let mut g = game();
+        apply(&mut g, QaAction::Cubes);
+        assert_eq!(g.gathering.bag.cubes, 3);
+        assert_eq!(why_blocked(&g, QaAction::OneDokkaebi), Some(USE_ONLY_IN_MONSTER_WORLD_TEXT));
+        apply(&mut g, QaAction::ToMonsterWorld);
+        assert_eq!(why_blocked(&g, QaAction::OneDokkaebi), None);
+        apply(&mut g, QaAction::OneDokkaebi);
+        assert_eq!(g.combat.dokkaebis.list.len(), 1);
     }
 
     #[test]
@@ -605,11 +634,13 @@ mod tests {
             let words = why_blocked(&g, action);
             apply(&mut g, action);
             assert!(g.is_in_monster_world(), "{action:?}");
+            // "도깨비 한 마리만"은 마릿수를 줄이는 것이 일이다
+            let dokkaebis = if action == QaAction::OneDokkaebi { 1 } else { dokkaebis };
             assert_eq!((g.player.pos.x, g.combat.dokkaebis.list.len()), (x, dokkaebis), "{action:?}");
             assert!(g.weapons.dropped.is_empty(), "{action:?}: 하늘 무기는 원래 맵에만 떨어진다");
             assert_eq!(words.is_some(), action.needs_the_map(), "{action:?}: 막힌 칸은 까닭을 알려 준다");
         }
-        assert!(QaAction::ALL.iter().all(|a| why_blocked(&game(), *a).is_none()), "원래 맵에서는 막지 않는다");
+        assert!(QaAction::ALL.iter().all(|a| why_blocked(&game(), *a).is_none() || *a == QaAction::OneDokkaebi), "원래 맵에서는 막지 않는다");
     }
 
     #[test]

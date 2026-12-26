@@ -62,6 +62,8 @@ pub enum ButtonKind {
     Switch,
     /// 캐기·들어가기·나가기·만들기 (임시-16, 임시-36). 쓸 것이 가까이 있을 때만 보이고, 글은 그때 쓸 것을 따른다.
     Mine,
+    /// 도깨비 골 큐브 쓰기 (US-155). 몬스터 세계에서 큐브가 있을 때만 보인다. 그림과 개수는 `view::cube`가 그린다.
+    Cube,
 }
 
 impl ButtonKind {
@@ -70,6 +72,7 @@ impl ButtonKind {
             ButtonKind::Attack => "공격",
             ButtonKind::Switch => "바꾸기",
             ButtonKind::Mine => crate::config::MINE_BUTTON_TEXT,
+            ButtonKind::Cube => crate::config::CUBE_NAME,
         }
     }
 }
@@ -115,6 +118,9 @@ pub fn play_buttons(has_weapon: bool) -> &'static [TouchButton] {
 
 /// 임시-16 캐기 버튼: 공격 버튼 왼쪽 (722, 470), 반지름 56.
 pub const MINE_BUTTON: TouchButton = TouchButton { kind: ButtonKind::Mine, center: Vec2::new(722.0, 470.0), radius: 56.0 };
+
+/// 큐브 버튼: 공격 버튼 바로 위, 바꾸기 버튼 오른쪽. 공격하던 엄지를 들면 닿는다.
+pub const CUBE_BUTTON: TouchButton = TouchButton { kind: ButtonKind::Cube, center: Vec2::new(902.0, 330.0), radius: 44.0 };
 
 /// 캐기 버튼까지 더한 버튼 목록. `can_use`는 `Game::usable_in_reach().is_some()`이다.
 pub fn play_buttons_with_mine(has_weapon: bool, can_use: bool) -> Vec<TouchButton> {
@@ -211,6 +217,8 @@ pub struct TouchFrame {
     pub switch_pressed: bool,
     /// 캐기 버튼을 새로 눌렀다. 누르고 있는지는 `TouchControls::is_held(ButtonKind::Mine)`로 본다.
     pub mine_pressed: bool,
+    /// 큐브 버튼을 새로 눌렀다
+    pub cube_pressed: bool,
     pub back_pressed: bool,
     /// 정보판의 포션·주사기총·엔더열매 그림을 새로 눌렀다 (부모님 결정: 핸드폰에서는 그림을 누르면 쓴다).
     /// `update_with_pockets`에 넘긴 자리 목록의 번호다 (touch.rs가 물건 종류를 몰라도 되게).
@@ -277,6 +285,7 @@ impl TouchControls {
                         ButtonKind::Attack => out.attack_pressed = true,
                         ButtonKind::Switch => out.switch_pressed = true,
                         ButtonKind::Mine => out.mine_pressed = true,
+                        ButtonKind::Cube => out.cube_pressed = true,
                     }
                     if !f.lifted() {
                         self.held.push((f.id, kind));
@@ -404,6 +413,7 @@ fn draw_button(text: &TextPainter, b: &TouchButton, held: bool, mine_label: &str
         // 쿵 (US-081/082): 캐기 버튼 자리에 "쿵!"과 터지는 큰 별
         ButtonKind::Mine if mine_label == crate::config::SLAM_BUTTON_TEXT => draw_star(c + vec2(0.0, -r * 0.28), r * 0.5, 0.3, Color::new(1.0, 0.86, 0.22, 0.95)),
         ButtonKind::Mine => draw_pickaxe_shape(c + vec2(0.0, -r * 0.3), r * 0.8, BUTTON_ICON, BUTTON_ICON),
+        ButtonKind::Cube => return,
     }
     let label = if b.kind == ButtonKind::Mine { mine_label } else { b.kind.label() };
     text.centered(label, c.x, c.y + r * 0.42, if label.chars().count() > 3 { 26.0 } else { 32.0 }, BUTTON_ICON);

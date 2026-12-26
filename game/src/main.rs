@@ -32,15 +32,15 @@ use view::effects::Effects;
 use view::gameover::{EndScreen, RETRY_BUTTON};
 use view::bag::{bag_button_rect, bag_tap_at, draw_bag_window, use_pocket_or_why, BagView};
 use view::input::{
-    any_key_pressed, bag_key_pressed, fast_forward_pressed, fingers, hold_walk_until_released, math_keys_pressed, menu_input, merge_touch, mine_key_down, player_input,
+    any_key_pressed, bag_key_pressed, cube_key_pressed, fast_forward_pressed, fingers, hold_walk_until_released, math_keys_pressed, menu_input, merge_touch, mine_key_down, player_input,
     pocket_keys_pressed, switch_weapon_pressed, up_enters, MenuInput,
 };
 use view::gather::GatherView;
 use view::monster_world::GatePress;
 use view::math::{apply_quiz_input, draw_math};
 use view::touch::{
-    draw_back_button, draw_rotate_hint, draw_touch_controls, next_touch_mode, play_buttons_with_mine, show_rotate_hint, ButtonKind, TouchControls,
-    TouchFrame, BACK_BUTTON,
+    draw_back_button, draw_rotate_hint, draw_touch_controls, next_touch_mode, play_buttons_with_mine, show_rotate_hint, ButtonKind, TouchButton, TouchControls,
+    TouchFrame, BACK_BUTTON, CUBE_BUTTON,
 };
 use view::screen::Letterbox;
 use view::screens;
@@ -187,6 +187,15 @@ fn cap_frame_seconds(frame_time: f32) -> f32 {
 /// 규칙(수학 문제가 열리면 멈추기 포함)은 `Game::update_with_time_scale`에 있다.
 fn update_with_time_scale(game: &mut Game, input: &PlayerInput, dt: f32, time_scale: f32) -> Vec<GameEvent> {
     game.update_with_time_scale(input, dt, time_scale)
+}
+
+/// 지금 보이는 폰 버튼들: 공격, 바꾸기(무기), 캐기(쓸 것), 큐브(몬스터 세계에서 가졌을 때).
+fn buttons_now(game: &Game) -> Vec<TouchButton> {
+    let mut buttons = play_buttons_with_mine(game.can_switch(), mine_button_label(game).is_some());
+    if view::cube::button_shown(game) {
+        buttons.push(CUBE_BUTTON);
+    }
+    buttons
 }
 
 /// 몬스터 세계에 갈 수 있거나 가 있는지: 그 음악은 이때부터 받는다. 안테나가 없는 일반 플레이는 받지 않는다 (REVIEW-039 2번).
@@ -510,7 +519,7 @@ async fn main() {
                     // 플레이 중 터치는 조이스틱·버튼으로만. 쓰러진 화면의 터치는 위 idle이 메뉴 탭으로 준다.
                     // 바꾸기 버튼은 무기가 있을 때만. 포션·주사기총·엔더열매는 정보판의 그림을 누르면 쓴다 (부모님 결정)
                     // 누르는 자리 목록 맨 뒤는 가방 버튼(장난감 상자)이다: `pocket_pressed == Some(물건 수)`면 가방을 연다
-                    let buttons = play_buttons_with_mine(game.can_switch(), mine_button_label(game).is_some());
+                    let buttons = buttons_now(game);
                     let pocket_spots = view::hud::pocket_tap_rects(game);
                     // 튜토리얼 건너뛰기 (US-120): N 키, 버튼 클릭, 버튼에 새로 댄 손가락. 누른 손가락은 뗄 때까지
                     // 조이스틱·버튼에 넘기지 않는다 (왼쪽 반을 누르면 조이스틱이 되어 걷는 것을 막는다).
@@ -702,6 +711,12 @@ async fn main() {
                                         effects.show_message(why);
                                     }
                                 }
+                                // 도깨비 골 큐브 (US-155): PC는 4, 폰은 큐브 버튼
+                                if cube_key_pressed() || touched.cube_pressed {
+                                    if let Some(why) = view::cube::use_cube_by_key(game) {
+                                        effects.show_message(why);
+                                    }
+                                }
                             }
                         }
                         // 집 문·동굴 입구·출구에 닿아 있으면 ↑는 점프가 아니라 들어가기다 (부모님 결정 2026-11-15)
@@ -728,7 +743,7 @@ async fn main() {
                             mixer.request(sfx_for_swing(game.weapons.held()));
                         }
                         let visible_before: Vec<bool> = game.coins.list.iter().map(|c| c.is_visible()).collect();
-                        let time_scale = if fast_forward_now(*fast_forward, *ff_by_hand, game.tutorial.state()) { config::DEV_FAST_FORWARD_SCALE } else { 1.0 };
+                        let time_scale = game.time_scale(fast_forward_now(*fast_forward, *ff_by_hand, game.tutorial.state()));
                         let events = if time_scale == 1.0 { game.update(&input, game_dt) } else { update_with_time_scale(game, &input, game_dt, time_scale) };
                         effects.white.watch_morning(seconds_to_come_back(game, time_scale));
                         // 2) 이벤트 처리: 효과와 쓰러진 화면. 낮/밤이 바뀌는 건 하늘 색과 정보판이 보여 준다.
@@ -807,6 +822,7 @@ async fn main() {
                         }
                         // 몬스터 세계 (US-153·157): 하얀 화면이 걷히고 글이 차례로 나온다. 위 효과들보다 나중에 받아서 떠난 곳의 효과를 치운다
                         for event in game.take_monster_world_events() {
+                            mixer.request_opt(view::cube::sfx_for_monster_world_event(&event));
                             effects.on_monster_world(event, game.is_cleared());
                         }
                         // 깜짝 미션 (US-086): 미스 말풍선, 성공·실패 글. 클리어한 아침의 실패 글은 띄우지 않는다
@@ -823,7 +839,8 @@ async fn main() {
                             mixer.request_opt(sfx_for_box_event(event));
                         }
                         for event in box_events {
-                            if let Some(message) = effects.boxes.on_event(event) {
+                            let kept = view::boxes::kept_armor_text(event, game.shop.armor());
+                            if let Some(message) = kept.or(effects.boxes.on_event(event)) {
                                 effects.show_message(message);
                             }
                         }
@@ -835,7 +852,7 @@ async fn main() {
                             mixer.request(Sfx::QuizStart);
                         }
                         prev_quiz_open = quiz_now;
-                        let mining = game.mining_progress().map(|_| if game.in_cave { Material::Iron } else { Material::Wood });
+                        let mining = game.mining_progress().map(|_| if game.in_cave || game.is_in_monster_world() { Material::Iron } else { Material::Wood });
                         mixer.request_opt(mining_sound.update(dt, mining));
                         // 이번 프레임에 상점이 열렸으면 그때부터 멈춘다
                         update_screen_effects(effects, gathered, dt, window_open || game.shop.is_open());
@@ -926,11 +943,13 @@ async fn main() {
                     draw_bag_window(&text, game, &assets.m6, bag, &effects.upgrade, touch_mode, show_recipe);
                 } else if touch_mode && ended.is_none() && !qa.open && !help.is_open() {
                     let label = mine_button_label(game);
-                    let buttons = play_buttons_with_mine(game.can_switch(), label.is_some());
-                    draw_touch_controls(&text, &touch, &buttons, label.unwrap_or(""));
+                    draw_touch_controls(&text, &touch, &buttons_now(game), label.unwrap_or(""));
                 }
                 if ended.is_none() {
                     let a_window_is_up = game.math.is_open() || game.crafting.is_open() || game.shop.is_open() || *paused || bag.open || qa.open;
+                    if !a_window_is_up && !help.is_open() && view::cube::button_shown(game) {
+                        view::cube::draw_button_face(&text, &assets.m6.cube, game.gathering.bag.cubes, touch_mode);
+                    }
                     // 물음표(?) 버튼 (US-122): 창이 없을 때, 처음 30초만. 열려 있으면 조작 안내 한 장이 화면을 덮는다
                     if help.is_open() {
                         view::help::draw_sheet(&text, Help::lines(touch_mode));

@@ -3,7 +3,8 @@
 
 use super::gathering::Material;
 use crate::config::{
-    COPPER_SELL_PRICE, DIAMOND_ARMOR_NAME, ENDER_FRUIT_ALREADY_EATEN_TEXT, USE_HEALTH_FULL_TEXT, USE_NONE_LEFT_TEXT,
+    COPPER_SELL_PRICE, DIAMOND_ARMOR_NAME, DIA_RARELITE_ARMOR_SECONDS, ENDER_FRUIT_ALREADY_EATEN_TEXT, USE_HEALTH_FULL_TEXT, USE_NONE_LEFT_TEXT,
+    SHOP_BETTER_ARMOR_ON_TEXT, USE_ALREADY_WEARING_TEXT, USE_NO_DOKKAEBI_NEAR_TEXT, USE_ONLY_IN_MONSTER_WORLD_TEXT,
     USE_NO_MONSTER_NEAR_TEXT, USE_NO_MONSTER_ON_SCREEN_TEXT, DIAMOND_ARMOR_PRICE, DIAMOND_ARMOR_SECONDS, GOLD_SELL_PRICE, HEALTH_POTION_NAME,
     HEALTH_POTION_PRICE, POISON_POTION_NAME, POISON_POTION_PRICE, RAINBOW_ARMOR_NAME, RAINBOW_ARMOR_PRICE, RAINBOW_ARMOR_SECONDS,
     SHOP_ALREADY_HAVE_TEXT, SHOP_NONE_TO_SELL_TEXT, SHOP_NOT_ENOUGH_COINS_TEXT, SILVER_SELL_PRICE, SKATES_NAME, SKATES_PRICE,
@@ -66,6 +67,8 @@ pub enum Potion {
 pub enum Armor {
     Rainbow,
     Diamond,
+    /// 다이아레어라이트 갑옷 (US-158). 팔지 않고 도깨비 60마리 상으로만 얻는다.
+    DiaRarelite,
 }
 
 impl Armor {
@@ -74,6 +77,7 @@ impl Armor {
         match self {
             Armor::Rainbow => RAINBOW_ARMOR_SECONDS,
             Armor::Diamond => DIAMOND_ARMOR_SECONDS,
+            Armor::DiaRarelite => DIA_RARELITE_ARMOR_SECONDS,
         }
     }
 }
@@ -83,6 +87,8 @@ impl Armor {
 pub enum CantBuy {
     NotEnoughCoins,
     AlreadyHave,
+    /// 입고 있는 다이아레어라이트 갑옷이 이 갑옷보다 오래 남았다 (US-158)
+    BetterArmorOn,
 }
 
 impl CantBuy {
@@ -90,6 +96,7 @@ impl CantBuy {
         match self {
             CantBuy::NotEnoughCoins => SHOP_NOT_ENOUGH_COINS_TEXT,
             CantBuy::AlreadyHave => SHOP_ALREADY_HAVE_TEXT,
+            CantBuy::BetterArmorOn => SHOP_BETTER_ARMOR_ON_TEXT,
         }
     }
 }
@@ -121,6 +128,12 @@ pub enum CantUse {
     NoMonsterOnScreen,
     /// 엔더열매: 힘이 벌써 있다
     AlreadyEaten,
+    /// 도깨비 골 큐브: 몬스터 세계가 아니다
+    OnlyInMonsterWorld,
+    /// 도깨비 골 큐브: `CUBE_CATCH_RANGE` 안에 도깨비가 없다
+    NoDokkaebiNear,
+    /// 다이아레어라이트 갑옷: 벌써 입고 있다
+    AlreadyWearing,
 }
 
 impl CantUse {
@@ -131,6 +144,9 @@ impl CantUse {
             CantUse::NoMonsterNear => USE_NO_MONSTER_NEAR_TEXT,
             CantUse::NoMonsterOnScreen => USE_NO_MONSTER_ON_SCREEN_TEXT,
             CantUse::AlreadyEaten => ENDER_FRUIT_ALREADY_EATEN_TEXT,
+            CantUse::OnlyInMonsterWorld => USE_ONLY_IN_MONSTER_WORLD_TEXT,
+            CantUse::NoDokkaebiNear => USE_NO_DOKKAEBI_NEAR_TEXT,
+            CantUse::AlreadyWearing => USE_ALREADY_WEARING_TEXT,
         }
     }
 }
@@ -305,6 +321,12 @@ impl Shop {
     pub fn put_on_armor(&mut self, armor: Armor) {
         self.armor = Some(armor);
         self.armor_seconds_left = armor.seconds();
+    }
+
+    /// 입고 있는 다이아레어라이트 갑옷이 새로 얻을 `armor`보다 오래 남았으면 true: 바꾸면 손해라서 바꾸지 않는다 (US-158).
+    /// 상점 갑옷끼리는 늘 새것으로 바뀐다 (D92).
+    pub fn has_better_armor_than(&self, armor: Armor) -> bool {
+        self.armor == Some(Armor::DiaRarelite) && armor.seconds() < self.armor_seconds_left
     }
 
     /// 갑옷 시간을 게임 속 `game_dt`초 흘린다. 이번에 끝났으면 true.

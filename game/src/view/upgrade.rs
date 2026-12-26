@@ -55,15 +55,19 @@ pub fn level_label(weapon: Weapon, count: u32) -> Option<String> {
     Some(if is_over_display_cap(shown) { format!("Lv{n}+") } else { format!("Lv{n}") })
 }
 
-/// 큰 알림 글 뒤에 붙는 레벨 ("칼이 더 세졌어요! Lv3"). 같은 글은 한 번만 만들어 둔다 (큰 글은 `&'static str`이라서; 무기 3 x 레벨 100가지가 끝이다).
-pub fn upgrade_message(weapon: Weapon, count: u32) -> &'static str {
+/// 수가 들어간 글을 한 번만 만들어 두고 다시 쓴다. 나올 수 있는 글이 몇 가지뿐일 때만 쓴다 (지우지 않는다).
+pub fn keep_words(words: String) -> &'static str {
     use std::cell::RefCell;
     use std::collections::HashMap;
     thread_local! {
         static MADE: RefCell<HashMap<String, &'static str>> = RefCell::new(HashMap::new());
     }
-    let words = format!("{} {}", upgrade_text(weapon), level_label(weapon, count).unwrap_or_default());
     MADE.with_borrow_mut(|made| *made.entry(words.clone()).or_insert_with(|| Box::leak(words.into_boxed_str())))
+}
+
+/// 큰 알림 글 뒤에 붙는 레벨 ("칼이 더 세졌어요! Lv3"). 같은 글은 한 번만 만들어 둔다 (큰 글은 `&'static str`이라서; 무기 3 x 레벨 100가지가 끝이다).
+pub fn upgrade_message(weapon: Weapon, count: u32) -> &'static str {
+    keep_words(format!("{} {}", upgrade_text(weapon), level_label(weapon, count).unwrap_or_default()))
 }
 
 /// 공격력 글: `WEAPON_ATTACK_DISPLAY_CAP`을 넘으면 "999+".

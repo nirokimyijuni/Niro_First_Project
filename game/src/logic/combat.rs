@@ -552,6 +552,34 @@ impl Combat {
             .chain(self.dokkaebis.list.iter().map(|d| d.rect()))
     }
 
+    /// `at`에서 몸 가운데까지 `range` 안인 도깨비 번호, 가까운 순서. 이음매 너머도 본다.
+    fn dokkaebis_near(&self, at: Vec2, range: f32) -> Vec<usize> {
+        let distance = |body: Rect| nearest_copy(body, at.x).center().distance(at);
+        let mut near: Vec<(f32, usize)> =
+            self.dokkaebis.list.iter().enumerate().map(|(index, d)| (distance(d.rect()), index)).filter(|(away, _)| *away <= range).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        near.into_iter().map(|(_, index)| index).collect()
+    }
+
+    /// `at` 둘레 `range` 안에 도깨비가 있으면 true.
+    pub fn any_dokkaebi_near(&self, at: Vec2, range: f32) -> bool {
+        !self.dokkaebis_near(at, range).is_empty()
+    }
+
+    /// 도깨비 골 큐브 (US-155): `at` 둘레 `range` 안의 도깨비를 가까운 순서로 `most`마리까지 없앤다.
+    /// 돌려주는 값: 없어진 도깨비마다 있던 몸 가운데 (가까운 순서). 쓰러뜨린 것이 아니라서 경험치도 점수도 없다.
+    pub fn catch_dokkaebis(&mut self, at: Vec2, range: f32, most: usize) -> Vec<Vec2> {
+        let mut caught = self.dokkaebis_near(at, range);
+        caught.truncate(most);
+        let spots = caught.iter().map(|index| self.dokkaebis.list[*index].rect().center()).collect();
+        let mut index = 0;
+        self.dokkaebis.list.retain(|_| {
+            index += 1;
+            !caught.contains(&(index - 1))
+        });
+        spots
+    }
+
     /// 도깨비 하나를 땅 위 가운데가 `center_x`인 곳에 불러낸다 (`?qa`). 몬스터 세계는 `meet_dokkaebis`가 한꺼번에 부른다. 밤 몬스터 규칙은 이걸 부르지 않는다.
     /// 쓰러졌거나 이미 `DOKKAEBI_MAX_ON_SCREEN`마리 있으면 None. 일반 몬스터 마릿수에는 들지 않는다.
     pub fn spawn_dokkaebi(&mut self, center_x: f32, ground_y: f32) -> Option<CombatEvent> {

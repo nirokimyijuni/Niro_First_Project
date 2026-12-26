@@ -7,6 +7,7 @@ use super::antenna::draw_antenna;
 use super::assets::{height_with_antenna, Assets};
 use super::boxes;
 use super::coin::draw_coins;
+use super::cube;
 use super::effects::{draw_bubble, Effects, DOKKAEBI_CALL_Y};
 use super::gameover::{draw_end_panel, draw_fallen_player, EndScreen};
 use super::gate::draw_gate;
@@ -27,7 +28,7 @@ use super::items;
 use super::shop;
 use super::skates;
 use crate::config::{
-    CITIZEN_HELP_TEXT, DOKKAEBI_HELLO_TEXT, DEV_FAST_FORWARD_SCALE, PRACTICE_MARK_BOB, PRACTICE_MARK_ABOVE, PRACTICE_MARK_COLOR, PRACTICE_MARK_RADIUS, PRACTICE_MARK_TURN_SPEED, PRACTICE_MONSTER_HEIGHT,
+    CITIZEN_HELP_TEXT, DOKKAEBI_HELLO_TEXT, PRACTICE_MARK_BOB, PRACTICE_MARK_ABOVE, PRACTICE_MARK_COLOR, PRACTICE_MARK_RADIUS, PRACTICE_MARK_TURN_SPEED, PRACTICE_MONSTER_HEIGHT,
     PRACTICE_MONSTER_STOP_DISTANCE, PRACTICE_TINT, ZOMBIE_HEIGHT,
 };
 use crate::logic::character::CharacterKind;
@@ -554,6 +555,7 @@ pub fn draw_play(
         let (ground_y, ground) = (game.here().ground_y, monster_world::ground_colors());
         draw_side_fill(&monster_world::sky_stops(ground_y), ground, ground, ground_y);
         monster_world::draw_background(&assets.sky, &look, ground_y, camera_x);
+        cube::draw_rain(game.rain_ores_here(), ground_y, view_x, time());
     } else if on_map {
         draw_background(assets, &look, game.world.ground_y, camera_x);
         places::on_ring_cameras(camera_x, |_| places::draw_structures(&game.world, d));
@@ -614,6 +616,10 @@ pub fn draw_play(
     if !game.in_cave {
         draw_dokkaebis(assets, game, tint);
     }
+    if in_monster_world {
+        // 60마리에 가려지지 않게 도깨비 앞에 그린다
+        cube::draw_cubes(&assets.m6.cube, game, view_x, time());
+    }
     if let Some(fallen) = ended.filter(|e| !e.cleared) {
         draw_fallen_player(texture, player, game.here(), feet.x, height, tint, fallen.seconds);
     } else if ended.is_some_and(|e| e.cleared) {
@@ -656,11 +662,15 @@ pub fn draw_play(
         }
     }
 
+    if in_monster_world && ended.is_none() {
+        let dokkaebi = assets.dokkaebi.frame(sprites::DokkaebiFrame::Stand).map(|(picture, _)| picture);
+        effects.cube.draw(text, &assets.m6.cube, dokkaebi, r, camera_x, tint);
+    }
     if on_map {
         game.combat.skeletons.projectiles.iter().for_each(|shot| draw_projectile(shot, view_x));
     }
     // 화면에 고정된 정보판·큰 알림 글의 자리 (화면 좌표). 머리 위 "쓰러졌어요"가 이 칸들을 피한다 (BUG-032).
-    let show_tag = ended.is_none() && !effects.world_words_up();
+    let show_tag = ended.is_none() && !effects.world_words_up() && !effects.cube.shows_picked();
     let tag_space = if show_tag { gather::usable_tag_screen_rect(game, view_x, camera_x) } else { None };
     // 끝난 화면은 큰 글이 맨 위에 온다 (BUG-024). 쓰러질 때는 움직임이 끝난 뒤에 숨긴다
     let show_info = !game.is_cleared() && !ended.is_some_and(EndScreen::ready);
@@ -711,7 +721,7 @@ pub fn draw_play(
     // 여기부터 화면 좌표: 정보판·안내는 걸어도 같은 자리다. main이 이어서 그리는 터치 버튼도 같다. 흔들지 않는다.
     set_shake(Vec2::ZERO);
     Letterbox::current().look_at(0.0);
-    let time_scale = if fast_forward { DEV_FAST_FORWARD_SCALE } else { 1.0 };
+    let time_scale = game.time_scale(fast_forward);
     effects.draw_on_screen(text, info_bottom, tag_space);
     gathered.draw_popup(text);
     if show_info {
