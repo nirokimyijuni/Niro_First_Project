@@ -119,7 +119,9 @@ mod tests {
                 cells
             }
             TipWindow::Shop => {
-                let mut cells: Vec<Rect> = (0..5).map(shop::buy_rect).chain((0..3).map(shop::sell_rect)).collect();
+                use crate::logic::shop::ShopKind;
+                let buy = [ShopKind::House, ShopKind::Dokkaebi].into_iter().flat_map(|kind| (0..kind.items().len()).map(move |i| shop::buy_rect(kind, i)));
+                let mut cells: Vec<Rect> = buy.chain((0..3).map(shop::sell_rect)).collect();
                 cells.push(shop::CLOSE);
                 cells
             }

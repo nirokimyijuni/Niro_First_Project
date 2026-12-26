@@ -1,6 +1,6 @@
 //! 몬스터 세계 (US-153~155·157~159, D126~D134): 저승문 너머의 넓은 땅. 도깨비 60마리가 흩어져 있고, 아침이 오면 저절로 돌아온다.
 //!
-//! - 땅은 해변 맵처럼 옆으로 이어지고, 다섯 곳(`MonsterPlace`)으로 나뉜다. 곳은 모습뿐이라 아무것도 막지 않고 들어갈 데도 없다.
+//! - 땅은 해변 맵처럼 옆으로 이어지고, 다섯 곳(`MonsterPlace`)으로 나뉜다. 곳은 모습뿐이라 아무것도 막지 않고, 들어갈 데는 도깨비 상점 문 하나다.
 //! - 60마리가 모두 없어지면 돌아가는 문도 열린다.
 //! - 들어갈 때마다 도깨비 골 큐브가 땅에 놓인다. 60마리가 모두 없어지면 하늘에서 광석이 떨어진다.
 //! - 들어가고, 싸우고, 캐고, 돌아오는 때는 `Game`이 맡는다. 여기 있는 동안 원래 맵은 멈춘다.
@@ -11,7 +11,8 @@ use super::monster::{free_ground_x, SeededRandom};
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
     CUBE_CLEAR_AFTER_BRIDGE, CUBE_CLEAR_AROUND_ARRIVAL, CUBE_COUNT, CUBE_MINED_TEXT, CUBE_PLACE_LEFT_ROOM, CUBE_PLACE_RIGHT_ROOM, CUBE_SIZE,
-    DIA_RARELITE_ARMOR_GOT_TEXT, DOKKAEBI_WIDTH, GROUND_Y, HOT_SEA_TELL_AGAIN_DISTANCE, HOT_SEA_TEXT, MONSTER_BRIDGE_THICKNESS,
+    DIA_RARELITE_ARMOR_GOT_TEXT, DOKKAEBI_SHOP_DOOR_X, DOKKAEBI_WIDTH, GROUND_Y, HOUSE_DOOR_HEIGHT,
+    HOUSE_DOOR_REACH, HOUSE_DOOR_WIDTH, HOT_SEA_TELL_AGAIN_DISTANCE, HOT_SEA_TEXT, MONSTER_BRIDGE_THICKNESS,
     MONSTER_PLACE_ENTERED_TEXTS, MONSTER_PLACE_NAMES, MONSTER_PLACE_TELL_AGAIN_DISTANCE, MONSTER_PLACE_WIDTH, MONSTER_RIVER_BRIDGE_LENGTH,
     MONSTER_RIVER_BRIDGE_X, MONSTER_SEA_BRIDGE_LENGTH, MONSTER_SEA_BRIDGE_X, MONSTER_SIGN_HEIGHT, MONSTER_SIGN_WIDTH, MONSTER_SIGN_X,
     MONSTER_WORLD_ALL_DEFEATED_TEXT, MONSTER_WORLD_ARRIVAL_X, MONSTER_WORLD_ARRIVED_TEXT, MONSTER_WORLD_CLEAR_AROUND,
@@ -28,7 +29,7 @@ pub enum MonsterPlace {
     /// 도깨비산. 여기에 도착한다.
     Mountain,
     Volcano,
-    /// 도깨비 상점. 모습뿐이고 물건을 팔지 않는다.
+    /// 도깨비 상점. 문(`dokkaebi_shop_door`)으로 들어가 물건을 산다 (US-160).
     Shop,
     /// 도깨비 바다. 다리에 올라서면 "앗 뜨거워!"
     Sea,
@@ -82,6 +83,12 @@ impl MonsterPlace {
         };
         (left, area.x + area.w - CUBE_PLACE_RIGHT_ROOM)
     }
+}
+
+/// 도깨비 상점 문이 차지하는 네모 (몬스터 세계 좌표, US-160). 크기는 집 문과 같다.
+pub fn dokkaebi_shop_door() -> Rect {
+    let center = MonsterPlace::Shop.area().x + DOKKAEBI_SHOP_DOOR_X;
+    Rect::new(center - HOUSE_DOOR_WIDTH / 2.0, GROUND_Y - HOUSE_DOOR_HEIGHT, HOUSE_DOOR_WIDTH, HOUSE_DOOR_HEIGHT)
 }
 
 /// 화면(로건)이 보고 글·소리·하얀 화면을 낼 일. `Game::take_monster_world_events`로 받는다.
@@ -195,12 +202,15 @@ impl MonsterWorld {
         }
     }
 
-    /// 몸 가운데가 `player_x`인 주인공 가까이에 돌아가는 문을 연다. 이름표·다리·큐브를 가리지 않는다. 문 가운데를 돌려준다.
+    /// 몸 가운데가 `player_x`인 주인공 가까이에 돌아가는 문을 연다. 이름표·다리·큐브·도깨비 상점 문을 가리지 않는다. 문 가운데를 돌려준다.
     pub fn open_return_gate(&mut self, player_x: f32) -> Vec2 {
         let signs = MonsterPlace::ALL.into_iter().map(MonsterPlace::sign);
         // 다리는 걷는 땅 아래에 있어서, 그 위 하늘까지 비운다.
         let over_bridges = MonsterPlace::ALL.into_iter().filter_map(MonsterPlace::bridge).map(|b| Rect::new(b.x, 0.0, b.w, GROUND_Y));
-        let things: Vec<Rect> = signs.chain(over_bridges).chain(self.cubes.iter().copied()).collect();
+        // 상점 문에 닿는 자리(문 좌우 `HOUSE_DOOR_REACH`)까지 비운다.
+        let shop_door = dokkaebi_shop_door();
+        let shop_front = Rect::new(shop_door.x - HOUSE_DOOR_REACH, shop_door.y, shop_door.w + HOUSE_DOOR_REACH * 2.0, shop_door.h);
+        let things: Vec<Rect> = signs.chain(over_bridges).chain([shop_front]).chain(self.cubes.iter().copied()).collect();
         // `config`의 자리들로는 늘 빈자리가 있다. 없으면 가리더라도 옆에 연다: 문이 안 열리는 것보다 낫다.
         let rect = free_gate_rect(&self.ground, player_x, RETURN_GATE_DISTANCE, &things)
             .unwrap_or_else(|| gate_rect_at(&self.ground, player_x + RETURN_GATE_DISTANCE));

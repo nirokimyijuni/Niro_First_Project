@@ -231,6 +231,7 @@ fn levels_stay_with_each_weapon_when_switching_with_tab() {
             Weapon::Sword => 3,
             Weapon::Axe => 3,
             Weapon::Gun => 6,
+            Weapon::DokkaebiClub => unreachable!("산 적이 없다"),
         };
         assert_eq!(attack, expected, "{held:?}");
     }

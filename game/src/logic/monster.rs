@@ -83,8 +83,8 @@ impl Zombie {
         self.hit_flash_seconds_left = ZOMBIE_HIT_FLASH_SECONDS;
     }
 
-    /// 짧은 시간 `step` 동안 움직이기.
-    fn step(&mut self, step: f32, target_x: f32, world: &World) {
+    /// 짧은 시간 `step` 동안 움직이기. `target_x`가 None이면 플레이어를 못 봐서 (도깨비 감투, US-161) 걷지 않고 서 있는다.
+    fn step(&mut self, step: f32, target_x: Option<f32>, world: &World) {
         self.hit_flash_seconds_left = (self.hit_flash_seconds_left - step).max(0.0);
         if self.is_waiting() {
             self.wait_seconds_left = (self.wait_seconds_left - step).max(0.0);
@@ -98,7 +98,9 @@ impl Zombie {
                 self.seconds_in_state = 0.0;
             }
             ZombieState::Walking => {
-                self.pos.x = walk_x(self.rect(), target_x, ZOMBIE_WALK_SPEED * step, world);
+                if let Some(target_x) = target_x {
+                    self.pos.x = walk_x(self.rect(), target_x, ZOMBIE_WALK_SPEED * step, world);
+                }
             }
             ZombieState::Floating => self.pos.y -= ZOMBIE_FLOAT_RISE_SPEED * step,
         }
@@ -288,9 +290,8 @@ impl Zombies {
         Zombies { list: Vec::new() }
     }
 
-    /// 밤에 짧은 시간 `step` 동안: 움직이고, 팔을 내린 좀비를 터뜨린다.
-    pub fn step(&mut self, step: f32, player_rect: Rect, world: &World, events: &mut Vec<CombatEvent>) {
-        let player_x = player_rect.center().x;
+    /// 밤에 짧은 시간 `step` 동안: 움직이고, 팔을 내린 좀비를 터뜨린다. `player_x`가 None이면 플레이어를 못 본다.
+    pub fn step(&mut self, step: f32, player_x: Option<f32>, world: &World, events: &mut Vec<CombatEvent>) {
         for zombie in &mut self.list {
             zombie.step(step, player_x, world);
         }

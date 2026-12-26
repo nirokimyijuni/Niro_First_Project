@@ -22,7 +22,7 @@ use crate::logic::weapon::{DroppedWeapon, Weapon};
 use macroquad::prelude::*;
 
 /// 코인 채우기는 이만큼까지
-pub const QA_COINS: u32 = 3000;
+pub const QA_COINS: u32 = 5000;
 /// 재료 채우기는 종류마다 이만큼까지
 pub const QA_MATERIALS: u32 = 20;
 /// 포션·엔더열매는 이만큼까지
@@ -38,11 +38,11 @@ const DICE_TRIES: u32 = 2000;
 pub const QA_BADGE: Rect = Rect::new(VIRTUAL_WIDTH - 104.0, 228.0, 92.0, 48.0);
 const PANEL: Rect = Rect::new(30.0, 12.0, 900.0, 516.0);
 const CELL_W: f32 = 205.0;
-const CELL_H: f32 = 50.0;
-const CELL_GAP: f32 = 6.0;
+const CELL_H: f32 = 44.0;
+const CELL_GAP: f32 = 5.0;
 const COLUMN_GAP: f32 = 13.0;
 /// 한 줄에 칸 수
-const CELLS_IN_COLUMN: usize = 8;
+const CELLS_IN_COLUMN: usize = 9;
 /// 새 문제 보기 단축이 쓰는 시드 (누를 때마다 하나씩 올라서 다른 문제가 나온다)
 static QUIZ_SEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
@@ -86,11 +86,17 @@ pub enum QaAction {
     NoDokkaebis,
     /// 몬스터 세계의 이 곳으로 간다 (US-154)
     ToPlace(MonsterPlace),
+    /// 도깨비 상점 문 앞으로 간다 (US-160)
+    ToShopDoor,
+    /// 도깨비 방망이를 손에 든다 (US-160)
+    Club,
+    /// 도깨비 감투를 가방에 넣는다 (US-161)
+    Hats,
 }
 
 impl QaAction {
     /// 숫자 키 순서 (1~9, 0)
-    pub const ALL: [QaAction; 30] = [
+    pub const ALL: [QaAction; 33] = [
         QaAction::Coins,
         QaAction::Materials,
         QaAction::Items,
@@ -121,11 +127,14 @@ impl QaAction {
         QaAction::ToPlace(MonsterPlace::Shop),
         QaAction::ToPlace(MonsterPlace::Sea),
         QaAction::ToPlace(MonsterPlace::River),
+        QaAction::ToShopDoor,
+        QaAction::Club,
+        QaAction::Hats,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            QaAction::Coins => "1 코인 3000",
+            QaAction::Coins => "1 코인 5000",
             QaAction::Materials => "2 재료 채우기",
             QaAction::Items => "3 아이템 (또: 강화)",
             QaAction::DaySevenEvening => "4 7일째 저녁",
@@ -151,6 +160,9 @@ impl QaAction {
             QaAction::OneDokkaebi => "도깨비 한 마리만",
             QaAction::NoDokkaebis => "도깨비 다 없애기",
             QaAction::ToPlace(place) => place.name(),
+            QaAction::ToShopDoor => "도깨비 상점 문 앞",
+            QaAction::Club => "도깨비 방망이",
+            QaAction::Hats => "감투 3개",
         }
     }
 
@@ -195,7 +207,7 @@ impl QaAction {
     }
 }
 
-/// QA 창의 칸 자리 (가상 좌표): 네 줄로 여덟 칸씩
+/// QA 창의 칸 자리 (가상 좌표): 네 줄로 아홉 칸씩
 pub fn cell_rect(i: usize) -> Rect {
     let (col, row) = ((i / CELLS_IN_COLUMN) as f32, (i % CELLS_IN_COLUMN) as f32);
     Rect::new(PANEL.x + 20.0 + col * (CELL_W + COLUMN_GAP), PANEL.y + 64.0 + row * (CELL_H + CELL_GAP), CELL_W, CELL_H)
@@ -338,6 +350,15 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
         QaAction::ToPlace(place) => {
             game.go_to_monster_place(place);
         }
+        QaAction::ToShopDoor => {
+            game.go_to_dokkaebi_shop_door();
+        }
+        QaAction::Club => {
+            game.give_dokkaebi_club();
+        }
+        QaAction::Hats => {
+            game.put_hats_in_bag();
+        }
         quiz => {
             if let Some(kind) = quiz.quiz_kind() {
                 open_puzzle(game, kind);
@@ -466,6 +487,8 @@ pub fn draw_menu(text: &TextPainter, qa: &Qa) {
 mod tests {
     use super::*;
     use crate::logic::character::CharacterKind;
+    use crate::logic::game::Usable;
+    use crate::logic::shop::ShopKind;
 
     fn game() -> Game {
         Game::new(CharacterKind::Niro, 7)
@@ -679,12 +702,24 @@ mod tests {
             assert_eq!(g.combat.dokkaebis.list.len(), dokkaebis, "{action:?}");
             match action {
                 QaAction::ToPlace(place) => assert_eq!(MonsterPlace::at(g.player.rect().center().x), place),
+                QaAction::ToShopDoor => assert_eq!(g.usable_in_reach(), Some(Usable::DokkaebiShopDoor)),
                 _ => assert_eq!(g.player.pos.x, x, "{action:?}"),
             }
             assert!(g.weapons.dropped.is_empty(), "{action:?}: 하늘 무기는 원래 맵에만 떨어진다");
             assert_eq!(words.is_some(), action.needs_the_map(), "{action:?}: 막힌 칸은 까닭을 알려 준다");
         }
         assert!(QaAction::ALL.iter().all(|a| why_blocked(&game(), *a).is_some() == a.needs_dokkaebis()), "원래 맵에서는 막지 않는다");
+    }
+
+    #[test]
+    fn shop_cells_give_the_club_and_hats_and_enough_coins() {
+        let mut g = game();
+        apply(&mut g, QaAction::Club);
+        assert_eq!(g.weapons.held(), Weapon::DokkaebiClub);
+        apply(&mut g, QaAction::Hats);
+        assert_eq!(g.shop.hats(), 3);
+        let price: u32 = ShopKind::Dokkaebi.items().iter().map(|i| i.price()).sum();
+        assert!(QA_COINS >= price, "둘 다 살 수 있다");
     }
 
     #[test]

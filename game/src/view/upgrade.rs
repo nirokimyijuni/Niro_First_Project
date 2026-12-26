@@ -92,7 +92,7 @@ pub fn gun_range_line(range: f32) -> String {
 /// 강화한 무기에 맞는 큰 알림 글. 맨손은 강화가 없어서 빈 글.
 pub fn upgrade_text(weapon: Weapon) -> &'static str {
     match weapon {
-        Weapon::Hands => "",
+        Weapon::Hands | Weapon::DokkaebiClub => "",
         Weapon::Sword => SWORD_UPGRADED_TEXT,
         Weapon::Axe => AXE_UPGRADED_TEXT,
         Weapon::Gun => GUN_UPGRADED_TEXT,
@@ -101,7 +101,7 @@ pub fn upgrade_text(weapon: Weapon) -> &'static str {
 
 fn slot(weapon: Weapon) -> Option<usize> {
     match weapon {
-        Weapon::Hands => None,
+        Weapon::Hands | Weapon::DokkaebiClub => None,
         Weapon::Sword => Some(0),
         Weapon::Axe => Some(1),
         Weapon::Gun => Some(2),

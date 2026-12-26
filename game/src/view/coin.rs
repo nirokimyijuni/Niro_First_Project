@@ -30,6 +30,21 @@ const DROP_TEXT_RIGHT: f32 = 38.0;
 const DROP_TEXT_BELOW: f32 = 24.0;
 const DROP_RISE: f32 = 24.0;
 
+/// 몬스터가 동전으로 변할 때 (US-160): 자리에서 퐁 튀어 올랐다가 주인공에게 날아온다. 전체 초, 튀어 오르는 몫, 튀는 폭과 높이.
+const FLY_SECONDS: f32 = 1.2;
+const FLY_POP_SHARE: f32 = 0.5;
+const FLY_POP_WIDTH: f32 = 62.0;
+const FLY_POP_HEIGHT: f32 = 84.0;
+const FLY_RADIUS: f32 = 11.0;
+/// 한 마리에서 보이는 동전 수와 한꺼번에 나는 동전 수의 상한. 지갑에 들어가는 개수는 logic이 벌써 정했다.
+const FLY_EACH: u32 = 6;
+const FLY_MOST: usize = 48;
+/// 이만큼 가까이에서 거의 같이 변했으면 "+10" 글을 따로 쓰지 않고 더해서 하나로 보인다.
+const FLY_WORDS_GAP: f32 = 90.0;
+const FLY_WORDS_JOIN_SECONDS: f32 = 0.4;
+/// "+10"이 뜨는 자리: 몬스터 몸 가운데에서 아래로 (머리 위 "쓰러졌어요"와 겹치지 않게)
+const FLY_WORDS_BELOW: f32 = 22.0;
+
 /// 금색 동그라미 코인 하나: 진한 금색 테두리 → 금색 → 안쪽 동그라미 → 반짝 하이라이트.
 /// `darkness`(0 낮 ~ 1 밤)가 크면 조금만 어두워지고 둘레가 은은히 빛난다.
 pub fn draw_coin(center: Vec2, radius: f32, darkness: f32, time: f32) {
@@ -75,6 +90,18 @@ pub struct CoinPops {
     list: Vec<(Vec2, f32)>,
     /// 몬스터가 떨어뜨린 코인: (떨어진 자리, 개수, 지난 시간). 맵 코인과 달리 코인 그림도 함께 그린다.
     drops: Vec<(Vec2, u32, f32)>,
+    /// 몬스터가 변한 동전 하나하나: (변한 자리, 튀는 쪽 -1~1, 지난 시간)
+    flying: Vec<(Vec2, f32, f32)>,
+    /// 그 위의 "+10": (자리, 개수, 지난 시간)
+    turned: Vec<(Vec2, u32, f32)>,
+}
+
+/// 튀어 올랐다가 `to`로 날아가는 동전의 자리. `t`: 0 시작 ~ 1 도착.
+fn flying_at(from: Vec2, side: f32, to: Vec2, t: f32) -> Vec2 {
+    let up = (t / FLY_POP_SHARE).min(1.0);
+    let top = from + vec2(side * FLY_POP_WIDTH, -FLY_POP_HEIGHT * (1.0 - 0.35 * side.abs())) * (1.0 - (1.0 - up) * (1.0 - up));
+    let go = ((t - FLY_POP_SHARE) / (1.0 - FLY_POP_SHARE)).clamp(0.0, 1.0);
+    top.lerp(to, go * go)
 }
 
 impl CoinPops {
@@ -111,6 +138,26 @@ impl CoinPops {
         self.drops.push((at, count, 0.0));
     }
 
+    /// 몬스터가 `at`(쓰러진 몸 가운데)에서 동전 `count`개로 변했다 (US-160).
+    pub fn spawn_turned(&mut self, at: Vec2, count: u32) {
+        let shown = count.min(FLY_EACH).min((FLY_MOST - self.flying.len().min(FLY_MOST)) as u32);
+        for i in 0..shown {
+            let side = if shown > 1 { i as f32 / (shown - 1) as f32 * 2.0 - 1.0 } else { 0.0 };
+            self.flying.push((at, side, 0.0));
+        }
+        let near = |(spot, _, age): &&mut (Vec2, u32, f32)| shortest_dx(spot.x, at.x).abs() < FLY_WORDS_GAP && *age < FLY_WORDS_JOIN_SECONDS;
+        match self.turned.iter_mut().find(near) {
+            Some((_, total, _)) => *total += count,
+            None => self.turned.push((at, count, 0.0)),
+        }
+    }
+
+    /// 나는 동전 수와 "+10" 글들의 개수 (시험용).
+    #[cfg(test)]
+    pub fn turned(&self) -> (usize, Vec<u32>) {
+        (self.flying.len(), self.turned.iter().map(|(_, count, _)| *count).collect())
+    }
+
     /// 지금 보이는 떨어진 코인의 자리와 개수 (시험용).
     #[cfg(test)]
     pub fn drops(&self) -> Vec<(Vec2, u32)> {
@@ -127,9 +174,23 @@ impl CoinPops {
             *age += dt;
         }
         self.drops.retain(|(_, _, age)| *age < POP_SECONDS);
+        self.flying.iter_mut().for_each(|(_, _, age)| *age += dt);
+        self.flying.retain(|(_, _, age)| *age < FLY_SECONDS);
+        self.turned.iter_mut().for_each(|(_, _, age)| *age += dt);
+        self.turned.retain(|(_, _, age)| *age < FLY_SECONDS);
     }
 
-    pub fn draw(&self, text: &TextPainter, view_x: f32) {
+    /// `player`는 주인공 몸 가운데 (맵 좌표). 몬스터가 변한 동전이 그리로 날아온다.
+    pub fn draw(&self, text: &TextPainter, view_x: f32, player: Vec2) {
+        for (from, side, age) in &self.flying {
+            let from = vec2(near_view(view_x, from.x), from.y);
+            draw_coin(flying_at(from, *side, player, age / FLY_SECONDS), FLY_RADIUS, 0.0, *age);
+        }
+        for (at, count, age) in &self.turned {
+            let t = (age / FLY_SECONDS).clamp(0.0, 1.0);
+            let at = vec2(near_view(view_x, at.x), at.y + FLY_WORDS_BELOW - DROP_RISE * t);
+            text.centered(&format!("+{count}"), at.x, at.y, 34.0, Color { a: ((1.0 - t) * 3.0).min(1.0), ..POP_TEXT });
+        }
         for (pos, age) in &self.list {
             let pos = vec2(near_view(view_x, pos.x), pos.y);
             let t = (age / POP_SECONDS).clamp(0.0, 1.0);
@@ -175,6 +236,30 @@ mod tests {
         pops.spawn_for_picks(&before, &coins, picked, Vec2::ZERO);
         assert_eq!(pops.list.len(), 1);
         assert_eq!(pops.list[0].0, coins.list[1].rect.center());
+    }
+
+    #[test]
+    fn monster_turned_into_coins_flies_to_the_player() {
+        let (from, player) = (vec2(300.0, 400.0), vec2(100.0, 410.0));
+        assert_eq!(flying_at(from, 1.0, player, 0.0), from);
+        assert!(flying_at(from, 1.0, player, FLY_POP_SHARE).y < from.y - 30.0, "먼저 퐁 튀어 오른다");
+        assert!(flying_at(from, 1.0, player, 1.0).distance(player) < 0.01, "주인공에게 온다");
+        let mut pops = CoinPops::default();
+        pops.spawn_turned(from, 10);
+        assert_eq!(pops.turned(), (FLY_EACH as usize, vec![10]));
+        pops.update(FLY_SECONDS + 0.01);
+        assert_eq!(pops.turned(), (0, vec![]));
+    }
+
+    #[test]
+    fn many_monsters_at_once_stay_within_the_limit() {
+        let mut pops = CoinPops::default();
+        for i in 0..60 {
+            pops.spawn_turned(vec2(300.0 + (i % 3) as f32 * 10.0, 400.0), 10);
+        }
+        assert_eq!(pops.turned(), (FLY_MOST, vec![600]), "동전은 상한까지, 글은 하나로 더해서");
+        pops.spawn_turned(vec2(700.0, 400.0), 10);
+        assert_eq!(pops.turned().1, vec![600, 10], "멀리 있으면 따로");
     }
 
     #[test]

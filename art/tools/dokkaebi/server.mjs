@@ -5,7 +5,7 @@ const out = path.join(root, 'three');
 const types = {'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.png':'image/png','.jpg':'image/jpeg'};
 http.createServer((req,res)=>{
   const u = decodeURIComponent(req.url.split('?')[0]);
-  if (req.method==='POST' && /^\/save\/((postbox|gol-cube|antenna|jeoseungmun|dokkaebi-cube-caught|diarare-armor)\/)?[\w-]+\.png$/.test(u)) {
+  if (req.method==='POST' && /^\/save\/((postbox|gol-cube|antenna|jeoseungmun|dokkaebi-cube-caught|diarare-armor|dokkaebi-shop)\/)?[\w-]+\.png$/.test(u)) {
     const chunks=[]; req.on('data',c=>chunks.push(c)); req.on('end',()=>{
       fs.mkdirSync(path.dirname(path.join(out,u.slice(6))),{recursive:true});
       fs.writeFileSync(path.join(out,u.slice(6)), Buffer.from(Buffer.concat(chunks).toString().split(',')[1],'base64'));

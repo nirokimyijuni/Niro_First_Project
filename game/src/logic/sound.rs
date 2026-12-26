@@ -317,7 +317,7 @@ fn pick_file(files: &'static [&'static str], choice: usize) -> &'static str {
 pub fn sfx_for_swing(weapon: Weapon) -> Sfx {
     match weapon {
         Weapon::Hands => Sfx::SwingFist,
-        Weapon::Sword | Weapon::Axe => Sfx::SwingBlade,
+        Weapon::Sword | Weapon::Axe | Weapon::DokkaebiClub => Sfx::SwingBlade,
         Weapon::Gun => Sfx::ToyGun,
     }
 }
@@ -332,7 +332,7 @@ pub fn sfx_for_combat_event(event: &CombatEvent) -> Option<Sfx> {
         // 날아오른 좀비가 터지는 "펑"은 풍선 같은 뽕으로 (큰 폭발음 아님)
         CombatEvent::ZombiePopped { .. } => Some(Sfx::CitizenPop),
         CombatEvent::ProjectileFired { kind: ProjectileKind::Arrow | ProjectileKind::Bullet, .. } => Some(Sfx::ArrowShot),
-        CombatEvent::DokkaebiCoinsDropped { .. } => Some(Sfx::CoinPickup),
+        CombatEvent::DokkaebiCoinsDropped { .. } | CombatEvent::MonsterTurnedIntoCoins { .. } => Some(Sfx::CoinPickup),
         CombatEvent::LevelUp { .. } => Some(Sfx::LevelUp),
         // 무적 5초 동안은 게임이 이 이벤트를 다시 보내지 않는다
         CombatEvent::PlayerHurt { .. } => Some(Sfx::PlayerHit),
@@ -404,7 +404,8 @@ pub fn sfx_for_shop_event(event: &ShopEvent) -> Option<Sfx> {
         ShopEvent::Opened => Some(Sfx::WindowOpen),
         ShopEvent::HealthPotionUsed { .. } => Some(Sfx::PotionGulp),
         ShopEvent::PoisonSprayed { .. } => Some(Sfx::PoisonFizz),
-        ShopEvent::SkatesOff | ShopEvent::ArmorOff => None,
+        // 감투 소리는 아이에게 물어본 뒤에 정한다 (US-161)
+        ShopEvent::SkatesOff | ShopEvent::ArmorOff | ShopEvent::HatPutOn { .. } | ShopEvent::HatAlmostOff | ShopEvent::HatOff => None,
     }
 }
 
@@ -413,7 +414,7 @@ pub fn sfx_for_buy(result: &Result<(), CantBuy>) -> Option<Sfx> {
     match result {
         Ok(()) => Some(Sfx::ShopTrade),
         Err(CantBuy::NotEnoughCoins) => Some(Sfx::NotEnoughCoins),
-        Err(CantBuy::AlreadyHave | CantBuy::BetterArmorOn) => None,
+        Err(CantBuy::AlreadyHave | CantBuy::AlreadyOwned | CantBuy::BetterArmorOn) => None,
     }
 }
 

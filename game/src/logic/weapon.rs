@@ -5,7 +5,7 @@ use super::monster::SeededRandom;
 use super::world::{really_overlaps, World};
 use crate::config::{
     AXE_ATTACK, AXE_PICKED_TEXT, AXE_RANGE, GUN_ATTACK, GUN_DROP_CHANCE, GUN_PICKED_TEXT, GUN_RANGE, GUN_RANGE_MAX, GUN_RANGE_PER_UPGRADE,
-    GUN_UPGRADE_DROP_CHANCE, HANDS_ATTACK, PLAYER_ATTACK_RANGE, SWORD_ATTACK, SWORD_PICKED_TEXT, SWORD_RANGE, WEAPON_ATTACK_PER_UPGRADE,
+    GUN_UPGRADE_DROP_CHANCE, HANDS_ATTACK, PLAYER_ATTACK_RANGE, PLAYER_CLUB_ATTACK, PLAYER_CLUB_RANGE, SWORD_ATTACK, SWORD_PICKED_TEXT, SWORD_RANGE, WEAPON_ATTACK_PER_UPGRADE,
     WEAPON_FALL_SPEED, WEAPON_GROUND_SECONDS, WEAPON_LEVEL_DISPLAY_CAP, WEAPON_SIZE,
 };
 use macroquad::math::Rect;
@@ -17,11 +17,13 @@ pub enum Weapon {
     Sword,
     Axe,
     Gun,
+    /// 도깨비 방망이 (US-160). 도깨비 상점에서만 산다. 떨어지지 않고 강화도 없다.
+    DokkaebiClub,
 }
 
 impl Weapon {
     /// 바꾸기 순서 (임시-8).
-    pub const ORDER: [Weapon; 4] = [Weapon::Hands, Weapon::Sword, Weapon::Axe, Weapon::Gun];
+    pub const ORDER: [Weapon; 5] = [Weapon::Hands, Weapon::Sword, Weapon::Axe, Weapon::Gun, Weapon::DokkaebiClub];
 
     /// 강화하지 않은 처음 공격력. 강화한 값은 `WeaponLevels::attack`.
     pub fn attack(self) -> u32 {
@@ -30,6 +32,7 @@ impl Weapon {
             Weapon::Sword => SWORD_ATTACK,
             Weapon::Axe => AXE_ATTACK,
             Weapon::Gun => GUN_ATTACK,
+            Weapon::DokkaebiClub => PLAYER_CLUB_ATTACK,
         }
     }
 
@@ -40,13 +43,19 @@ impl Weapon {
             Weapon::Sword => SWORD_RANGE,
             Weapon::Axe => AXE_RANGE,
             Weapon::Gun => GUN_RANGE,
+            Weapon::DokkaebiClub => PLAYER_CLUB_RANGE,
         }
     }
 
-    /// 주웠을 때 문구. 맨손은 줍는 일이 없다.
+    /// 나무 상자를 부술 수 있으면 true.
+    pub fn breaks_boxes(self) -> bool {
+        matches!(self, Weapon::Axe | Weapon::DokkaebiClub)
+    }
+
+    /// 주웠을 때 문구. 맨손과 도깨비 방망이는 줍는 일이 없다.
     pub fn picked_text(self) -> &'static str {
         match self {
-            Weapon::Hands => "",
+            Weapon::Hands | Weapon::DokkaebiClub => "",
             Weapon::Sword => SWORD_PICKED_TEXT,
             Weapon::Axe => AXE_PICKED_TEXT,
             Weapon::Gun => GUN_PICKED_TEXT,
@@ -55,7 +64,7 @@ impl Weapon {
 }
 
 /// 무기마다 "강화 횟수" (D115, US-127~129). 처음 주운 무기는 0이고 이미 가진 무기를 또 주울 때마다 1씩 는다.
-/// 칼·도끼·총만 강화되고 맨손은 늘 0이다. 한 판 안에서만 기억한다 (새 판은 `default`로 0).
+/// 칼·도끼·총만 강화되고 맨손과 도깨비 방망이는 늘 0이다. 한 판 안에서만 기억한다 (새 판은 `default`로 0).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WeaponLevels {
     sword: u32,
@@ -65,25 +74,25 @@ pub struct WeaponLevels {
 
 impl WeaponLevels {
     /// 칼·도끼·총의 횟수를 정해서 만든다 (시험에서 아주 큰 횟수를 볼 때 쓴다).
-    #[allow(dead_code)] // 로건이 화면에 연결하기 전까지 시험에서만 쓴다
+    #[allow(dead_code)] // 시험에서만 쓴다
     pub fn with_counts(sword: u32, axe: u32, gun: u32) -> WeaponLevels {
         WeaponLevels { sword, axe, gun }
     }
 
-    /// 강화 횟수. 맨손은 0.
+    /// 강화 횟수. 맨손과 도깨비 방망이는 0.
     pub fn level(&self, kind: Weapon) -> u32 {
         match kind {
-            Weapon::Hands => 0,
+            Weapon::Hands | Weapon::DokkaebiClub => 0,
             Weapon::Sword => self.sword,
             Weapon::Axe => self.axe,
             Weapon::Gun => self.gun,
         }
     }
 
-    /// 강화 횟수를 1 올리고 새 횟수를 돌려준다. 맨손이면 아무 일 없이 None. 아주 커도 넘치지 않는다.
+    /// 강화 횟수를 1 올리고 새 횟수를 돌려준다. 맨손과 도깨비 방망이면 아무 일 없이 None. 아주 커도 넘치지 않는다.
     pub fn upgrade(&mut self, kind: Weapon) -> Option<u32> {
         let slot = match kind {
-            Weapon::Hands => return None,
+            Weapon::Hands | Weapon::DokkaebiClub => return None,
             Weapon::Sword => &mut self.sword,
             Weapon::Axe => &mut self.axe,
             Weapon::Gun => &mut self.gun,
@@ -234,7 +243,7 @@ impl Weapons {
     }
 
     /// 무기를 바로 가진 무기로 넣고 손에 든다. 수학 문제 "아이템"으로는 세지 않는다.
-    /// 상점은 무기를 팔지 않는다 (부모님 결정 2026-11-14). 시험에서 무기를 줄 때 쓴다.
+    /// 원래 상점은 무기를 팔지 않는다 (부모님 결정 2026-11-14). 도깨비 상점의 방망이(US-160)와 상자에서 나온 무기, 시험이 쓴다.
     pub fn add_bought(&mut self, kind: Weapon) {
         if !self.has(kind) {
             self.owned.push(kind);

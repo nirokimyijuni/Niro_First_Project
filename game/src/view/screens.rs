@@ -11,6 +11,7 @@ use super::cube;
 use super::effects::{draw_bubble, Effects, DOKKAEBI_CALL_Y};
 use super::gameover::{draw_end_panel, draw_fallen_player, EndScreen};
 use super::gate::{self, draw_gate};
+use super::hat::{HELD_WEAPON_FORWARD, HELD_WEAPON_SIZE, HELD_WEAPON_UP, HIDDEN_ALPHA};
 use super::gather::{self, GatherView};
 use super::bag::{self, BagView};
 use super::hud;
@@ -97,10 +98,6 @@ const HURT_BLINKS_PER_SECOND: f32 = 8.0;
 const HURT_BLINK_ALPHA: f32 = 0.35;
 /// 미스·시민 그림 높이를 몸 네모의 몇 배로 할지. 안테나가 그림 안에 있어서 조금 크게.
 const MISS_SPRITE_SCALE: f32 = 1.3;
-/// 손에 든 무기: 크기, 발 가운데에서 앞으로, 발에서 위로
-const HELD_WEAPON_SIZE: f32 = 40.0;
-const HELD_WEAPON_FORWARD: f32 = 34.0;
-const HELD_WEAPON_UP: f32 = 44.0;
 /// 땅에 놓인 무기 뒤의 빛 (밤에도 보이게)
 const WEAPON_GLOW: Color = Color::new(1.0, 1.0, 0.85, 0.35);
 const WEAPON_GLOW_RADIUS: f32 = 24.0;
@@ -354,11 +351,20 @@ fn draw_zombies(assets: &Assets, game: &Game, tint: Color) {
     for (i, zombie) in game.combat.zombies.list.iter().enumerate() {
         let r = nearest_copy(zombie.rect(), view_center(game));
         let t = if frozen { 0.0 } else { time() + i as f32 * 0.37 };
+        // 감투를 쓴 주인공은 못 본다: 제자리에 서서 두리번거린다 (US-161)
+        let lost = game.is_hidden_from_monsters();
         let pose = match zombie.state {
+            ZombieState::Walking if lost => sprites::pose(Motion::Idle, t, false),
             ZombieState::Walking => sprites::pose(Motion::Walk, t, false),
             ZombieState::Floating => sprites::float_pose(t),
         };
-        let facing = if shortest_dx(player_x, r.center().x) > 0.0 { Facing::Left } else { Facing::Right };
+        let facing = if lost {
+            looking_around(t)
+        } else if shortest_dx(player_x, r.center().x) > 0.0 {
+            Facing::Left
+        } else {
+            Facing::Right
+        };
         let feet = vec2(r.center().x, r.y + r.h);
         let tint = if zombie.poison.is_on() {
             shop::draw_poison_aura(r, time() + i as f32);
@@ -401,8 +407,11 @@ fn draw_dokkaebis(assets: &Assets, game: &Game, tint: Color) {
     }
 }
 
-/// 몬스터 세계에 도착한 뒤 가까운 도깨비 한둘의 첫인사 (US-153).
+/// 몬스터 세계에 도착한 뒤 가까운 도깨비 한둘의 첫인사 (US-153). 감투를 쓴 주인공은 못 봐서 인사하지 않는다 (US-161).
 fn draw_dokkaebi_hello(text: &TextPainter, game: &Game, effects: &Effects, camera_x: f32) {
+    if game.is_hidden_from_monsters() {
+        return;
+    }
     let Some(alpha) = effects.hello.alpha() else { return };
     let player_x = game.player.rect().center().x;
     let from_player = game.combat.dokkaebis.list.iter().map(|d| shortest_dx(player_x, d.rect().center().x));
@@ -452,7 +461,8 @@ fn draw_skeletons(assets: &Assets, game: &Game, tint: Color) {
         let height = sprites::skeleton_sprite_height(skeleton.stage);
         let r = nearest_copy(skeleton.rect(), view_center(game));
         let t = if frozen { 0.0 } else { time() + i as f32 * 0.37 };
-        let player_on_left = shortest_dx(player_x, r.center().x) > 0.0;
+        // 감투를 쓴 주인공은 못 본다: 두리번거린다 (US-161)
+        let player_on_left = if game.is_hidden_from_monsters() { looking_around(t) == Facing::Left } else { shortest_dx(player_x, r.center().x) > 0.0 };
         let pose = match skeleton.state {
             SkeletonState::Walking => sprites::pose(Motion::Walk, t, false),
             SkeletonState::Standing => sprites::pose(Motion::Idle, t, false),
@@ -477,7 +487,7 @@ fn draw_skeletons(assets: &Assets, game: &Game, tint: Color) {
     }
 }
 
-/// 멈춘 일반 시민이 `t`초에 보는 쪽: 왼쪽·오른쪽을 번갈아 본다.
+/// 멈춘 일반 시민과, 감투를 쓴 주인공을 못 보는 몬스터가 `t`초에 보는 쪽: 왼쪽·오른쪽을 번갈아 본다.
 fn looking_around(t: f32) -> Facing {
     if (t / CITIZEN_LOOK_SECONDS) as u32 % 2 == 0 {
         Facing::Left
@@ -652,15 +662,23 @@ pub fn draw_play(
         // 클리어하면 걷던 그대로 굳지 않고 서서 숨 쉰다. 자동차에 앉아 있으면 다리를 움직이지 않는다.
         let motion = if ended.is_some() || bag.riding_car { Motion::Idle } else { player.motion };
         let pose = sprites::pose(motion, time(), player.vel.y < 0.0);
-        draw_character(texture, body_feet, height, player.facing, pose, player_tint);
+        // 도깨비 감투 (US-161): 안테나·몸·감투·무기를 합친 한 장을 반투명하게. 맞은 뒤에는 거기서 더 옅게 깜박인다
+        let hidden = ended.is_none() && game.is_hidden_from_monsters();
+        let body_alpha = if hidden { HIDDEN_ALPHA } else { 1.0 };
+        let in_hand = if effects.swinging_blade() { Weapon::Hands } else { game.weapons.held() };
+        if hidden {
+            assets.hat.draw(player.kind, in_hand, body_feet, player.facing, pose, player_tint);
+        } else {
+            draw_character(texture, body_feet, height, player.facing, pose, player_tint);
+        }
         // 스케이트 (US-134): 신었을 때만 발에 스케이트 색. 밤 빛과 깜박임은 캐릭터를 따라간다
         if skates::skates_shown(game.shop.has_skates(), ended.is_some()) {
             let aspect = texture.width() / texture.height();
             let shape = skates::skate_shape(player.kind, body_feet, height, aspect, player.facing, pose);
-            skates::draw_skate_shape(&shape, Color { a: player_tint.a, ..tint });
+            skates::draw_skate_shape(&shape, Color { a: player_tint.a * body_alpha, ..tint });
         }
-        if !effects.swinging_blade() {
-            draw_held_weapon(assets, game.weapons.held(), body_feet, player.facing, player_tint);
+        if !hidden {
+            draw_held_weapon(assets, in_hand, body_feet, player.facing, player_tint);
         }
         if bag.riding_car {
             items::draw_car(&assets.m6, feet, player.facing, Color { a: player_tint.a, ..tint }, moving, time());
@@ -678,7 +696,7 @@ pub fn draw_play(
         game.combat.skeletons.projectiles.iter().for_each(|shot| draw_projectile(shot, view_x));
     }
     // 화면에 고정된 정보판·큰 알림 글의 자리 (화면 좌표). 머리 위 "쓰러졌어요"가 이 칸들을 피한다 (BUG-032).
-    let show_tag = ended.is_none() && !effects.world_words_up() && !effects.cube.shows_picked();
+    let show_tag = ended.is_none() && !effects.head_tag_rests(in_monster_world) && !effects.cube.shows_picked();
     let tag_space = if show_tag { gather::usable_tag_screen_rect(game, view_x, camera_x) } else { None };
     // 끝난 화면은 큰 글이 맨 위에 온다 (BUG-024). 쓰러질 때는 움직임이 끝난 뒤에 숨긴다
     let show_info = !game.is_cleared() && !ended.is_some_and(EndScreen::ready);
@@ -695,6 +713,7 @@ pub fn draw_play(
     let tutorial_text = if ended.is_none() { tutorial::bubble_text(game, touch_mode, tutorial::other_notice_up(effects, gathered)) } else { None };
     let info_bottom = if show_info {
         let hud = hud::hud_bottom(hud::has_row(game), touch_mode && ended.is_none());
+        let hud = hud::hat_bottom(game).map_or(hud, |b| b.max(hud));
         let hud = mission_look.as_ref().map_or(hud, |l| l.rect().bottom().max(hud));
         let hud = gathered.recipe_hint_bottom().map_or(hud, |b| b.max(hud));
         let hud = window_tip_bottom.map_or(hud, |b| b.max(hud));
@@ -705,7 +724,7 @@ pub fn draw_play(
     };
     let mut keep_words_off = effects.big_text_rects(text, info_bottom, tag_space);
     keep_words_off.push(Rect::new(0.0, 0.0, VIRTUAL_WIDTH, info_bottom));
-    effects.draw(text, r, player.facing, &assets.m6, camera_x, game.attack_reach(), &keep_words_off);
+    effects.draw(text, r, player.facing, &assets.m6, camera_x, game.attack_reach(), &keep_words_off, if game.is_hidden_from_monsters() { HIDDEN_ALPHA } else { 1.0 });
     if ended.is_none() {
         gather::draw_mining_progress(r, game.mining_progress());
     }
@@ -751,6 +770,7 @@ pub fn draw_play(
         hud::draw_bars(text, game.combat.health.hp(), game.combat.health.max_hp(), effects.heart_sparkle(), game.combat.level, game.combat.experience, effects.lost_hp());
         hud::draw_effects_and_pockets(text, game, &assets.m6, time_scale, touch_mode);
         hud::draw_coins_and_clock(text, &game.clock, game.wallet.coins());
+        hud::draw_hat_time(text, game, &assets.m6);
         let held = game.weapons.held();
         hud::draw_held_weapon(text, &assets.m6, held, game.weapons.levels().level(held), effects.upgrade.flash(held));
         effects.upgrade.draw(text, &assets.m6);

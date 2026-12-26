@@ -11,10 +11,10 @@ use super::sky::{hash, lerp, mix, ramp, with_alpha, Canvas, GpuCanvas, Tex};
 use super::text::TextPainter;
 use super::touch::draw_star;
 use crate::config::{
-    HOUSE_DOOR_HEIGHT, HOUSE_DOOR_WIDTH, MONSTER_PLACE_WIDTH, MONSTER_WORLD_FAR_MOUNTAIN_RGB, MONSTER_WORLD_GROUND_RGB,
+    DOKKAEBI_SHOP_DOOR_X, MONSTER_PLACE_WIDTH, MONSTER_WORLD_FAR_MOUNTAIN_RGB, MONSTER_WORLD_GROUND_RGB,
     MONSTER_WORLD_LEFT, MONSTER_WORLD_MIST_RGB, MONSTER_WORLD_NEAR_MOUNTAIN_RGB, MONSTER_WORLD_SKY_BOTTOM_RGB,
 };
-use crate::logic::monster_world::MonsterPlace;
+use crate::logic::monster_world::{dokkaebi_shop_door, MonsterPlace};
 use crate::logic::world::{nearest_copy, shortest_dx};
 use macroquad::prelude::*;
 
@@ -117,7 +117,7 @@ pub fn draw_on_ground(canvas: &mut GpuCanvas, text: &TextPainter, view_x: f32, g
             draw_bridge(place, bridge);
         }
     }
-    draw_shop(canvas, text, view_x, ground_y, time);
+    draw_shop(canvas, view_x, ground_y, time);
     for place in MonsterPlace::ALL {
         let sign = nearest_copy(place.sign(), view_x);
         if on_screen(sign.x, sign.right(), view_x) {
@@ -188,7 +188,7 @@ fn draw_volcanoes(canvas: &mut GpuCanvas, view_x: f32, ground_y: f32, time: f32)
 // ---- 상점: 뒤쪽 마을, 등불, 도깨비 가게 ----
 
 /// 가게 문 가운데 (곳의 왼쪽 끝에서). 이름표(~290)와 큐브가 놓이는 곳(540~) 사이라 문 앞이 늘 비어 있다.
-const SHOP_DOOR_X: f32 = 470.0;
+const SHOP_DOOR_X: f32 = DOKKAEBI_SHOP_DOOR_X;
 const SHOP_WALL_HALF: f32 = 140.0;
 const SHOP_WALL_HEIGHT: f32 = 152.0;
 const SHOP_ROOF_HEIGHT: f32 = 66.0;
@@ -200,8 +200,6 @@ const SHOP_DOOR: Color = Color::new(0.58, 0.36, 0.22, 1.0);
 const SHOP_LINE: Color = Color::new(0.30, 0.18, 0.16, 1.0);
 const LIT: Color = Color::new(1.0, 0.88, 0.50, 1.0);
 const HORN: Color = Color::new(1.0, 0.84, 0.36, 1.0);
-/// 다음 이야기(US-160)에서 문이 열리기 전까지 문에 거는 글
-const NOT_OPEN_TEXT: &str = "준비 중이에요";
 /// 마을 집들 (곳의 왼쪽 끝에서 가운데까지, 크기). 절반 빠르기로 움직인다.
 const VILLAGE: [(f32, f32); 6] = [(180.0, 0.9), (560.0, 1.1), (900.0, 0.85), (1240.0, 1.15), (1540.0, 0.9), (1800.0, 1.0)];
 /// 등불 기둥 (곳의 왼쪽 끝에서)
@@ -209,9 +207,10 @@ const LANTERN_POSTS: [f32; 4] = [760.0, 1080.0, 1400.0, 1720.0];
 const LANTERN_POST_HEIGHT: f32 = 158.0;
 const LANTERNS: [Color; 2] = [Color::new(0.98, 0.42, 0.36, 1.0), Color::new(1.0, 0.78, 0.30, 1.0)];
 
-/// 상점 문의 네모 (`left`는 그려질 곳의 왼쪽 끝). 크기는 집 문과 같다.
-fn shop_door(left: f32, ground_y: f32) -> Rect {
-    Rect::new(left + SHOP_DOOR_X - HOUSE_DOOR_WIDTH / 2.0, ground_y - HOUSE_DOOR_HEIGHT, HOUSE_DOOR_WIDTH, HOUSE_DOOR_HEIGHT)
+/// 상점 문의 네모 (`left`는 그려질 곳의 왼쪽 끝). 들어가는 자리(logic)와 같다.
+fn shop_door(left: f32) -> Rect {
+    let door = dokkaebi_shop_door();
+    Rect { x: left + door.x - MonsterPlace::Shop.area().x, ..door }
 }
 
 /// 기와지붕: 위가 좁고 처마 끝이 살짝 들린다. `eave_y`는 처마 y.
@@ -240,14 +239,14 @@ fn draw_village(view_x: f32, ground_y: f32) {
     }
 }
 
-fn draw_shop(canvas: &mut GpuCanvas, text: &TextPainter, view_x: f32, ground_y: f32, time: f32) {
+fn draw_shop(canvas: &mut GpuCanvas, view_x: f32, ground_y: f32, time: f32) {
     let left = left_edge(MonsterPlace::Shop, view_x);
     if !on_screen(left, left + MONSTER_PLACE_WIDTH, view_x) {
         return;
     }
     draw_lanterns(canvas, left, ground_y, time);
 
-    let door = shop_door(left, ground_y);
+    let door = shop_door(left);
     let x = door.center().x;
     let wall = Rect::new(x - SHOP_WALL_HALF, ground_y - SHOP_WALL_HEIGHT, SHOP_WALL_HALF * 2.0, SHOP_WALL_HEIGHT);
     canvas.image(Tex::Glow, Rect::new(x - 280.0, ground_y - 300.0, 560.0, 360.0), with_alpha(LIT, 0.35));
@@ -263,8 +262,13 @@ fn draw_shop(canvas: &mut GpuCanvas, text: &TextPainter, view_x: f32, ground_y: 
         draw_line(w.x, w.center().y, w.right(), w.center().y, 3.0, SHOP_DOOR);
         draw_rectangle_lines(w.x, w.y, w.w, w.h, 6.0, SHOP_DOOR);
     }
-    // 두 짝 문. 다음 이야기(US-160)에서 여기로 들어간다
+    // 불 켜진 두 짝 문. 여기로 들어간다 (US-160)
     draw_rectangle(door.x, door.y, door.w, door.h, SHOP_DOOR);
+    for side in [-1.0, 1.0] {
+        let pane = Rect::new(x + side * 17.0 - 10.0, door.y + 14.0, 20.0, 50.0);
+        draw_rectangle(pane.x, pane.y, pane.w, pane.h, LIT);
+        draw_line(pane.x, pane.center().y, pane.right(), pane.center().y, 2.5, SHOP_LINE);
+    }
     draw_line(x, door.y, x, door.bottom(), 3.0, SHOP_LINE);
     draw_rectangle_lines(door.x, door.y, door.w, door.h, 6.0, SHOP_LINE);
     for side in [-1.0, 1.0] {
@@ -287,16 +291,6 @@ fn draw_shop(canvas: &mut GpuCanvas, text: &TextPainter, view_x: f32, ground_y: 
     draw_circle(coin.x, coin.y, 25.0, SHOP_LINE);
     draw_circle(coin.x, coin.y, 21.0, HORN);
     draw_star(coin, 13.0, 0.0, WHITE);
-
-    // 문 위에 걸린 "준비 중이에요" 판. 앞에 선 도깨비 머리보다 위다
-    let words = text.width(NOT_OPEN_TEXT, 24.0) + 26.0;
-    let board = Rect::new(x - words / 2.0, door.y - 27.0, words, 36.0);
-    for side in [-0.3, 0.3] {
-        draw_line(x + side * words, wall.y, x + side * words, board.y + 4.0, 3.0, SHOP_LINE);
-    }
-    draw_pill(board.x, board.y, board.w, board.h, SHOP_LINE);
-    draw_pill(board.x + 3.0, board.y + 3.0, board.w - 6.0, board.h - 6.0, SIGN_WOOD);
-    text.centered(NOT_OPEN_TEXT, x, board.y + 27.0, 24.0, WHITE);
 }
 
 fn draw_lanterns(canvas: &mut GpuCanvas, left: f32, ground_y: f32, time: f32) {
@@ -564,7 +558,7 @@ mod tests {
     #[test]
     fn the_shop_door_front_is_clear_of_the_sign_and_the_cubes() {
         let area = MonsterPlace::Shop.area();
-        let door = shop_door(area.x, GROUND_Y);
+        let door = shop_door(area.x);
         assert!(MonsterPlace::Shop.sign().right() < door.x - 100.0);
         assert!(door.right() < area.x + CUBE_PLACE_LEFT_ROOM - CUBE_SIZE / 2.0);
         assert_eq!(door.bottom(), GROUND_Y);

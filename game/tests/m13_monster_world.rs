@@ -279,7 +279,7 @@ fn the_ground_goes_around_and_has_nothing_from_the_map() {
         walked += shortest_dx(before, player_x(&g));
         assert!(g.player.pos.x >= MONSTER_WORLD_LEFT && g.player.pos.x < end);
         let usable = g.usable_in_reach();
-        assert!(matches!(usable, None | Some(Usable::Cube(_) | Usable::ReturnGate)), "큐브(US-155)와 돌아가는 문(US-159) 말고는 쓸 것이 없다: {usable:?}");
+        assert!(matches!(usable, None | Some(Usable::Cube(_) | Usable::ReturnGate | Usable::DokkaebiShopDoor)), "큐브(US-155), 돌아가는 문(US-159), 도깨비 상점 문(US-160) 말고는 쓸 것이 없다: {usable:?}");
     }
     assert!((walked - MONSTER_WORLD_WIDTH).abs() < 20.0, "{walked}");
 }

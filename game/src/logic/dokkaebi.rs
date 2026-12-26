@@ -134,6 +134,15 @@ impl Dokkaebi {
         }
     }
 
+    /// 플레이어를 못 볼 때 (도깨비 감투, US-161): 제자리에 서 있고, 들던 방망이는 내리치지 않고 내린다.
+    fn stand_still(&mut self, step: f32) {
+        self.hit_flash_seconds_left = (self.hit_flash_seconds_left - step).max(0.0);
+        if self.state != DokkaebiState::Walking {
+            self.change_state(DokkaebiState::Walking);
+        }
+        self.choose_look(step, true);
+    }
+
     /// 플레이어가 방망이를 들기 시작할 만큼 가까우면 true (몸 앞뒤 `DOKKAEBI_CLUB_START_DISTANCE` 안, 같은 높이).
     fn player_is_close(&self, player_rect: Rect) -> bool {
         let body = self.rect();
@@ -265,6 +274,13 @@ impl Dokkaebis {
             line[i].0 = place_of(dokkaebi);
         }
         player_was_hit
+    }
+
+    /// 플레이어를 못 보는 동안의 `step`: 모두 제자리에 서 있는다.
+    pub fn stand_still(&mut self, step: f32) {
+        for dokkaebi in &mut self.list {
+            dokkaebi.stand_still(step);
+        }
     }
 
     /// 지금 방망이를 들고 있는 도깨비 수.

@@ -18,7 +18,7 @@ use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
 use super::upgrade::keep_words;
 use crate::config::{
-    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, DIAMOND_PICKAXE_GONE_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, HOT_SEA_TEXT, MISS_FOUND_TEXT, MONSTER_PLACE_ENTERED_TEXTS, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE, RETURN_GATE_OPENED_TEXT,
+    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, CUBE_MINED_TEXT, DIAMOND_PICKAXE_GONE_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, HOT_SEA_TEXT, MISS_FOUND_TEXT, MONSTER_PLACE_ENTERED_TEXTS, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE, RETURN_GATE_OPENED_TEXT,
     DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
@@ -264,9 +264,9 @@ impl Effects {
         self.swing_weapon = Some(weapon);
     }
 
-    /// 칼·도끼를 휘두르는 중이면 손의 무기는 안 그린다 (휘두르는 그림과 둘로 보인다).
+    /// 칼·도끼·도깨비 방망이를 휘두르는 중이면 손의 무기는 안 그린다 (휘두르는 그림과 둘로 보인다).
     pub fn swinging_blade(&self) -> bool {
-        self.swing_age.is_some() && matches!(self.swing_weapon, Some(Weapon::Sword | Weapon::Axe))
+        self.swing_age.is_some() && matches!(self.swing_weapon, Some(Weapon::Sword | Weapon::Axe | Weapon::DokkaebiClub))
     }
 
     #[cfg(test)]
@@ -304,7 +304,30 @@ impl Effects {
 
     /// 저승문이나 몬스터 세계의 글이 떠 있다. 그동안 머리 위 표시("캐기", "쿵!")는 쉰다: 글이 표시를 피해 내려가면 주인공과 폰 버튼에 겹친다.
     pub fn world_words_up(&self) -> bool {
-        self.message.is_some_and(|m| m.high)
+        self.message_now().is_some_and(|m| m.high)
+    }
+
+    /// 몬스터 세계에서 "쿵!" 글이 떠 있는 동안도 머리 위 표시는 쉰다: 힘이 남아 "쿵!" 표시가 뜨면 큰 글이 그 아래로 내려와 주인공을 가린다 (BUG-055).
+    /// 원래 맵은 전과 같다.
+    pub fn head_tag_rests(&self, in_monster_world: bool) -> bool {
+        self.world_words_up() || in_monster_world && self.slam.is_some()
+    }
+
+    /// 위쪽 큰 문구는 "쿵!" 글이 끝날 때까지 기다린다. 함께 쌓으면 주인공을 가린다 (BUG-055).
+    fn message_waits(&self) -> bool {
+        self.slam.is_some() && self.message.is_some_and(|m| m.high)
+    }
+
+    /// 지금 화면에 보이는 큰 문구
+    fn message_now(&self) -> Option<Message> {
+        self.message.filter(|_| !self.message_waits())
+    }
+
+    /// 7일째 아침이 되어 클리어했다: 떠 있거나 기다리던 글이 클리어 화면의 글과 겹치지 않게 지운다 (BUG-056).
+    pub fn on_cleared(&mut self) {
+        self.message = None;
+        self.next_messages.clear();
+        self.slam = None;
     }
 
     /// 몬스터 세계에서 생긴 일 (US-153·155·157·158). 7일째 아침에 클리어했으면(`cleared`) 클리어 글을 가리지 않게 글은 띄우지 않는다.
@@ -443,7 +466,10 @@ impl Effects {
     pub fn on_combat_near_boxes(&mut self, event: CombatEvent, box_spots: &[Vec2]) {
         match event {
             CombatEvent::ZombieAppeared { at } if box_spots.contains(&at) => self.burst(BurstKind::Smoke, at),
-            CombatEvent::ZombieDefeated { at } | CombatEvent::SkeletonDefeated { at } => self.burst(BurstKind::Defeated, at),
+            CombatEvent::ZombieDefeated { at } | CombatEvent::SkeletonDefeated { at } => {
+                let words = !self.just_turned_into_coins(at);
+                self.bursts.push(Burst { kind: BurstKind::Defeated, at, age: 0.0, words });
+            }
             CombatEvent::ZombiePopped { at } => self.burst(BurstKind::Popped, at),
             CombatEvent::ProjectileFired { at, .. } | CombatEvent::ProjectileBounced { at } => self.burst(BurstKind::Spark, at),
             CombatEvent::SkeletonHandHit { at } => self.burst(BurstKind::Hand, at),
@@ -453,10 +479,16 @@ impl Effects {
                 self.dokkaebi_call = self.dokkaebi_call.filter(|(x, _)| shortest_dx(*x, at.x).abs() > DOKKAEBI_CALL_CLEAR_DISTANCE);
                 self.hello.stop();
                 let is_near = |b: &Burst| b.kind == BurstKind::DokkaebiDefeated && b.words && shortest_dx(b.at.x, at.x).abs() < DOKKAEBI_WORDS_GAP;
-                let words = !self.bursts.iter().any(is_near);
+                let words = !self.bursts.iter().any(is_near) && !self.just_turned_into_coins(at);
                 self.bursts.push(Burst { kind: BurstKind::DokkaebiDefeated, at, age: 0.0, words });
             }
             CombatEvent::DokkaebiCoinsDropped { at, count } => self.pops.spawn_drop(at, count),
+            // 연기가 뿅 나고 동전이 된다 (US-160). 그림 수는 `CoinPops`가 줄인다. 튀어 오르는 동전이 "쓰러졌어요" 글을 가려서 글은 뺀다
+            CombatEvent::MonsterTurnedIntoCoins { at, count } => {
+                self.bursts.iter_mut().filter(|b| b.at == at && b.age == 0.0).for_each(|b| b.words = false);
+                self.burst(BurstKind::Smoke, at);
+                self.pops.spawn_turned(at, count);
+            }
             CombatEvent::DokkaebiAppeared { at } => {
                 self.dokkaebi_call = Some((at.x, 0.0));
                 self.burst(BurstKind::Smoke, at);
@@ -495,6 +527,11 @@ impl Effects {
         self.burst(BurstKind::Hearts, at);
     }
 
+    /// 도깨비 감투를 썼다 (US-161): 주인공 자리에서 연기가 스르륵.
+    pub fn on_hat_put_on(&mut self, at: Vec2) {
+        self.burst(BurstKind::Smoke, at);
+    }
+
     /// 독약 포션을 뿌렸다: 주인공 둘레로 초록 구름.
     pub fn on_poison_sprayed(&mut self, at: Vec2) {
         self.burst(BurstKind::PoisonCloud, at);
@@ -504,6 +541,11 @@ impl Effects {
     #[cfg(test)]
     pub fn poison_clouds(&self) -> usize {
         self.bursts.iter().filter(|b| b.kind == BurstKind::PoisonCloud).count()
+    }
+
+    /// 이번 프레임에 `at`에서 몬스터가 동전으로 변했다 (연기가 막 났다). logic은 "쓰러졌다"를 그 앞이나 뒤에 알려 준다.
+    fn just_turned_into_coins(&self, at: Vec2) -> bool {
+        self.bursts.iter().any(|b| b.kind == BurstKind::Smoke && b.at == at && b.age == 0.0)
     }
 
     fn burst(&mut self, kind: BurstKind, at: Vec2) {
@@ -528,7 +570,8 @@ impl Effects {
         self.swing_age = self.swing_age.map(|age| age + dt).filter(|age| *age < SWING_SECONDS);
         self.heart_sparkle_age = self.heart_sparkle_age.map(|age| age + dt).filter(|age| *age < HEART_SPARKLE_SECONDS);
         self.level_up_age = self.level_up_age.map(|age| age + dt).filter(|age| *age < LEVEL_UP_SECONDS);
-        self.message = self.message.map(|m| Message { age: m.age + dt, ..m }).filter(|m| m.age < MESSAGE_SECONDS);
+        let message_dt = if self.message_waits() { 0.0 } else { dt };
+        self.message = self.message.map(|m| Message { age: m.age + message_dt, ..m }).filter(|m| m.age < MESSAGE_SECONDS);
         if self.message.is_none() {
             self.message = self.next_messages.pop_front();
         }
@@ -620,18 +663,18 @@ impl Effects {
         self.heart_sparkle_age.map_or(0.0, |age| 1.0 - age / HEART_SPARKLE_SECONDS)
     }
 
-    /// 맵 좌표로 그린다. `camera_left`는 화면 왼쪽 끝의 맵 x (말풍선을 화면 안에 두는 데 쓴다).
+    /// 맵 좌표로 그린다. `weapon_alpha`는 휘두르는 무기의 진하기 (감투를 쓰면 주인공처럼 반투명). `camera_left`는 화면 왼쪽 끝의 맵 x (말풍선을 화면 안에 두는 데 쓴다).
     /// 효과의 자리는 맵 좌표로 저장되어 있어서, 이음매 너머면 화면에 가까운 쪽으로 옮겨 그린다 (D61).
     /// `attack_reach`는 logic이 준 공격 거리다. 총 빛줄기는 첫 벽에서 멈춘다 (US-073).
     /// `keep_words_off`: 머리 위 "쓰러졌어요"가 가리면 안 되는 칸들 (화면 좌표: 정보판, 큰 알림 글). 겹치면 그 글만 빼고 별은 그린다 (BUG-032).
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&self, text: &TextPainter, player: Rect, facing: Facing, art: &M6Art, camera_left: f32, attack_reach: f32, keep_words_off: &[Rect]) {
+    pub fn draw(&self, text: &TextPainter, player: Rect, facing: Facing, art: &M6Art, camera_left: f32, attack_reach: f32, keep_words_off: &[Rect], weapon_alpha: f32) {
         let view_x = camera_left + VIRTUAL_WIDTH / 2.0;
         if let Some(age) = self.swing_age {
             let t = age / SWING_SECONDS;
             match self.swing_weapon.unwrap_or(Weapon::Hands) {
                 Weapon::Gun => draw_gun_light(player, facing, t, attack_reach, camera_left),
-                weapon => draw_swing(player, facing, t, weapon, art),
+                weapon => draw_swing(player, facing, t, weapon, art, weapon_alpha),
             }
         }
         for burst in &self.bursts {
@@ -641,7 +684,7 @@ impl Effects {
                 BurstKind::Hand => draw_hand(burst, player.center()),
                 BurstKind::Defeated => {
                     let words = defeated_words_rect(text, burst.at.x - camera_left, burst.at.y);
-                    draw_burst(text, burst, !keep_words_off.iter().any(|r| r.overlaps(&words)));
+                    draw_burst(text, burst, burst.words && !keep_words_off.iter().any(|r| r.overlaps(&words)));
                 }
                 BurstKind::DokkaebiDefeated => {
                     let words = dokkaebi_words_rect(text, burst.at.x - camera_left, burst.at.y);
@@ -659,7 +702,7 @@ impl Effects {
                 BurstKind::SlamWave => items::draw_slam_wave(burst.at, burst.age / (items::SHAKE_SECONDS * 1.5)),
             }
         }
-        self.pops.draw(text, view_x);
+        self.pops.draw(text, view_x, player.center());
         self.boxes.draw(text, player, view_x, camera_left);
         if let Some((x, age)) = self.zombie_call {
             // 화면 밖 x라도 `draw_bubble`이 그쪽 가장자리로 당긴다
@@ -674,7 +717,7 @@ impl Effects {
 
     /// 지금 보이는 큰 글 덩이들 ("레벨 업!", 쿵 글, 큰 문구 순서)과 큰 문구의 줄·크기.
     fn big_blocks(&self, text: &TextPainter) -> (Vec<BigBlock>, Vec<&'static str>, f32) {
-        let message_lines = self.message.map(|m| message_lines(m.text)).unwrap_or_default();
+        let message_lines = self.message_now().map(|m| message_lines(m.text)).unwrap_or_default();
         let message_fit = message_lines.iter().map(|l| text.width(l, MESSAGE_SIZE)).fold(0.0, f32::max);
         // 저승문과 몬스터 세계의 글은 위쪽에 놓고, 두 줄이면 조금 작게 한다: 늘 자리면 폰에서 끝 글자가 "바꾸기" 버튼에 가린다
         let want_top = if self.world_words_up() { WORLD_WORDS_TOP } else { MESSAGE_Y - MESSAGE_SIZE * TEXT_ABOVE };
@@ -687,7 +730,7 @@ impl Effects {
         if let Some((lines, _)) = &self.slam {
             blocks.push(BigBlock { want_top: SLAM_WANT_TOP, height: items::slam_block_height(lines.len()), width: items::slam_block_width(text, lines) });
         }
-        if self.message.is_some() {
+        if self.message_now().is_some() {
             blocks.push(BigBlock {
                 want_top,
                 height: message_height(message_size, message_lines.len()),
@@ -718,7 +761,7 @@ impl Effects {
         if let Some((lines, age)) = &self.slam {
             items::draw_slam_shout(text, *age, lines, tops.next().unwrap_or(0.0), scale);
         }
-        if let Some(Message { age, .. }) = self.message {
+        if let Some(Message { age, .. }) = self.message_now() {
             let fade = ((1.0 - age / MESSAGE_SECONDS) * 3.0).min(1.0);
             let size = message_size * scale;
             let mut baseline = tops.next().unwrap_or(0.0) + size * TEXT_ABOVE;
@@ -730,9 +773,10 @@ impl Effects {
     }
 }
 
-/// 몬스터 세계에 있을 때만 맞는 글: 곳 이름, 뜨거운 다리, 돌아가는 문. 원래 맵으로 돌아온 뒤에는 보이지 않는다.
+/// 몬스터 세계에 있을 때만 맞는 글: 곳 이름, 뜨거운 다리, 돌아가는 문, 캔 큐브, 큐브로 잡은 마릿수. 원래 맵으로 돌아온 뒤에는 보이지 않는다.
 fn is_about_the_left_world(text: &str) -> bool {
-    text == HOT_SEA_TEXT || text == RETURN_GATE_OPENED_TEXT || MONSTER_PLACE_ENTERED_TEXTS.contains(&text)
+    let is_caught = CUBE_CAUGHT_TEXT.split_once("{}").is_some_and(|(before, after)| text.starts_with(before) && text.ends_with(after));
+    is_caught || [HOT_SEA_TEXT, RETURN_GATE_OPENED_TEXT, CUBE_MINED_TEXT].contains(&text) || MONSTER_PLACE_ENTERED_TEXTS.contains(&text)
 }
 
 /// 쿵 글 덩이의 바라는 위 끝 (예전 큰 글 바닥선 250 − 글자 크기 52)
@@ -905,7 +949,7 @@ fn draw_gun_light(player: Rect, facing: Facing, t: f32, attack_reach: f32, camer
 }
 
 /// 플레이어 앞에서 주먹이나 칼·도끼가 휙. `t`: 0 시작 ~ 1 끝. 닿는 거리는 logic의 공격 네모를 그대로 쓴다.
-fn draw_swing(player: Rect, facing: Facing, t: f32, weapon: Weapon, art: &M6Art) {
+fn draw_swing(player: Rect, facing: Facing, t: f32, weapon: Weapon, art: &M6Art, weapon_alpha: f32) {
     let side = if facing == Facing::Right { 1.0 } else { -1.0 };
     let shoulder = player.center();
     let length = player.w / 2.0 + attack_box(player, facing).w * 0.8;
@@ -928,7 +972,7 @@ fn draw_swing(player: Rect, facing: Facing, t: f32, weapon: Weapon, art: &M6Art)
             texture,
             fist.x - size.x / 2.0,
             fist.y - size.y / 2.0,
-            Color { a: fade, ..WHITE },
+            Color { a: fade * weapon_alpha, ..WHITE },
             DrawTextureParams { dest_size: Some(size), rotation: angle * side, flip_x: flip_weapon(weapon, facing), ..Default::default() },
         );
         return;
@@ -1153,6 +1197,57 @@ mod tests {
     }
 
     #[test]
+    fn the_prize_words_wait_until_the_slam_words_are_gone_bug_055() {
+        let at = vec2(21_000.0, 400.0);
+        let mut e = Effects::new();
+        e.on_item_event(ItemEvent::Slammed { power: SlamPower::EnderFruit, at, monsters: 1, diamonds: 1 });
+        e.on_monster_world(MonsterWorldEvent::AllDefeated { at }, false);
+        for _ in 0..600 {
+            assert!(e.slam_lines().is_none() || !e.world_words_up(), "둘이 함께 뜨지 않는다");
+            assert!(e.slam_lines().is_none() || e.head_tag_rests(true) && !e.head_tag_rests(false), "몬스터 세계에서만 쿵 글 동안 표시가 쉰다");
+            if e.slam_lines().is_none() {
+                break;
+            }
+            e.update(1.0 / 60.0);
+        }
+        let want = [MONSTER_WORLD_ALL_DEFEATED_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT];
+        assert_eq!(messages_until_quiet(&mut e), want.map(|m| (m, true)), "그 뒤에 다 보인다");
+    }
+
+    #[test]
+    fn clearing_takes_away_the_coming_home_words_bug_056() {
+        let at = vec2(300.0, 400.0);
+        let mut e = Effects::new();
+        e.on_monster_world(MonsterWorldEvent::LeftOresPutInBag { count: 21 }, false);
+        e.on_monster_world(MonsterWorldEvent::LeftByGate { at }, false);
+        e.update(1.0);
+        assert!(e.message().is_some());
+        e.on_cleared();
+        assert_eq!(messages_until_quiet(&mut e), []);
+    }
+
+    #[test]
+    fn dokkaebi_club_turns_monsters_into_flying_coins() {
+        let at = vec2(300.0, 400.0);
+        let turned = CombatEvent::MonsterTurnedIntoCoins { at, count: 10 };
+        for defeated in [CombatEvent::ZombieDefeated { at }, CombatEvent::SkeletonDefeated { at }, CombatEvent::DokkaebiDefeated { at }] {
+            for events in [[defeated, turned], [turned, defeated]] {
+                let mut e = Effects::new();
+                e.start_swing(Weapon::DokkaebiClub);
+                assert!(e.swinging_blade(), "휘두르는 동안 손의 방망이는 안 그린다");
+                events.into_iter().for_each(|event| e.on_combat(event));
+                let (flying, words) = e.pops.turned();
+                assert!(flying > 1 && words == [10]);
+                assert!(e.bursts.iter().all(|b| b.kind == BurstKind::Smoke || !b.words), "쓰러졌어요 글 대신 동전");
+                assert!(e.pops.drops().is_empty(), "땅에 떨어진 코인 그림은 따로 없다");
+            }
+        }
+        let mut e = Effects::new();
+        e.on_combat(CombatEvent::ZombieDefeated { at });
+        assert!(e.bursts[0].words, "다른 무기는 전처럼 글이 나온다");
+    }
+
+    #[test]
     fn stepping_on_the_hot_bridge_is_told_right_away() {
         let at = vec2(26_600.0, 400.0);
         let mut e = Effects::new();
@@ -1212,6 +1307,8 @@ mod tests {
                 MonsterWorldEvent::AllDefeated { at },
                 MonsterWorldEvent::ReturnGateOpened { at },
                 MonsterWorldEvent::PlaceEntered { place: MonsterPlace::Volcano, at },
+                MonsterWorldEvent::CubeMined { at },
+                MonsterWorldEvent::CubeUsed { at, caught: 12 },
                 MonsterWorldEvent::HotBridge { at },
                 MonsterWorldEvent::LeftOresPutInBag { count: 7 },
                 home,

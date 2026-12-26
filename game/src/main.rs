@@ -174,7 +174,7 @@ fn qa_do(game: &mut Game, action: view::qa::QaAction, effects: &mut Effects) {
     }
 }
 
-/// 못 쓰는 까닭 글. "쿵!" 표시가 떠 있거나 몬스터 세계면 위쪽에 놓아서 주인공과 폰 버튼을 가리지 않는다 (BUG-053).
+/// 못 쓰는 까닭 글과 감투 글. "쿵!" 표시가 떠 있거나 몬스터 세계면 위쪽에 놓아서 주인공과 폰 버튼을 가리지 않는다 (BUG-053).
 fn show_why(effects: &mut Effects, game: &Game, why: &'static str) {
     if game.is_in_monster_world() || view::gather::shows_slam_tag(game) {
         effects.show_high_now(&[why]);
@@ -219,7 +219,11 @@ fn seconds_to_come_back(game: &Game, time_scale: f32) -> Option<f32> {
 
 /// 버틴 날이 최고 기록보다 크면 기록을 올리고 저장한다 (US-044, D35: 쓰러질 때도, 나갈 때도).
 /// 수학 창·제작대가 열린 동안 글·말풍선·팝업·연기 시간을 멈춘다. 창 뒤에 깔린 글이 창을 닫은 뒤 보이게 (BUG-027)
-fn update_screen_effects(effects: &mut Effects, gathered: &mut GatherView, dt: f32, window_open: bool) {
+/// `just_cleared`: 이번 프레임에 클리어했다. 같은 프레임의 다른 일(자동차에서 내림 등)이 띄운 글까지 지우게, 일을 다 처리한 뒤 여기서 치운다 (BUG-056).
+fn update_screen_effects(effects: &mut Effects, gathered: &mut GatherView, dt: f32, window_open: bool, just_cleared: bool) {
+    if just_cleared {
+        effects.on_cleared();
+    }
     if !window_open {
         effects.update(dt);
         gathered.update(dt);
@@ -308,13 +312,19 @@ fn back_action(back: bool, ended: bool, craft_open: bool, shop_open: bool) -> Op
 }
 
 /// 상점·포션 일을 효과로 보여 준다 (US-070, US-071).
-fn show_shop_event(effects: &mut Effects, event: ShopEvent) {
+fn show_shop_event(effects: &mut Effects, game: &Game, event: ShopEvent) {
     match event {
         ShopEvent::Opened => {}
         ShopEvent::HealthPotionUsed { at, .. } => effects.on_health_potion(at),
         ShopEvent::PoisonSprayed { at, .. } => effects.on_poison_sprayed(at),
         ShopEvent::SkatesOff => effects.show_message(config::SKATES_OFF_TEXT),
         ShopEvent::ArmorOff => effects.show_message(config::ARMOR_OFF_TEXT),
+        ShopEvent::HatPutOn { at } => {
+            effects.on_hat_put_on(at);
+            show_why(effects, game, config::DOKKAEBI_HAT_ON_TEXT);
+        }
+        ShopEvent::HatAlmostOff => show_why(effects, game, config::DOKKAEBI_HAT_ALMOST_OFF_TEXT),
+        ShopEvent::HatOff => show_why(effects, game, config::DOKKAEBI_HAT_OFF_TEXT),
     }
 }
 
@@ -689,7 +699,7 @@ async fn main() {
                             }
                         } else if shop_open {
                             // 사기·팔기·닫기: 마우스 클릭과 손가락 탭이 같은 길 (view::shop)
-                            if let Some(tap) = menu.tap.and_then(shop_tap_at) {
+                            if let Some(tap) = menu.tap.and_then(|p| shop_tap_at(game.shop.kind(), p)) {
                                 shop_view.apply(game, tap);
                                 mixer.request_opt(shop_view.take_sfx());
                             }
@@ -760,6 +770,7 @@ async fn main() {
                         // 상자 일은 먼저 받아 둔다: 상자에서 나온 몬스터는 "얍얍 공격하라" 없이 머리 위 "공격!"만 (부모님 결정 2026-11-14)
                         let box_events = game.take_box_events();
                         let box_spots = view::boxes::box_monster_spots(&box_events);
+                        let mut just_cleared = false;
                         for event in events {
                             mixer.request_opt(sfx_for_game_event(&event));
                             match event {
@@ -767,6 +778,7 @@ async fn main() {
                                     effects.pops.spawn_for_picks(&visible_before, &game.coins, count, game.player.rect().center());
                                 }
                                 GameEvent::Combat(CombatEvent::PlayerDown) | GameEvent::GameCleared => {
+                                    just_cleared = game.is_cleared();
                                     enter_end_screen(ended, game, &mut best_days, &mut best_score, &mut settings);
                                     // 위에서 설정(오늘 칸 포함)을 저장했다. 판이 끝나면 시간은 더 세지 않는다
                                     play_timer.saved();
@@ -803,7 +815,7 @@ async fn main() {
                         }
                         for event in game.take_shop_events() {
                             mixer.request_opt(sfx_for_shop_event(&event));
-                            show_shop_event(effects, event);
+                            show_shop_event(effects, game, event);
                         }
                         // 자동차·주사기총·엔더열매·쿵 (US-080~083)
                         for event in game.take_item_events() {
@@ -864,7 +876,7 @@ async fn main() {
                         let mining = game.mining_progress().map(|_| if game.in_cave || game.is_in_monster_world() { Material::Iron } else { Material::Wood });
                         mixer.request_opt(mining_sound.update(dt, mining));
                         // 이번 프레임에 상점이 열렸으면 그때부터 멈춘다
-                        update_screen_effects(effects, gathered, dt, window_open || game.shop.is_open());
+                        update_screen_effects(effects, gathered, dt, window_open || game.shop.is_open(), just_cleared);
                         None
                     }
                 }
@@ -944,7 +956,7 @@ async fn main() {
                 } else if ended.is_none() && game.crafting.is_open() {
                     draw_craft(&text, game, &gathered.craft, &assets.m6);
                 } else if ended.is_none() && game.shop.is_open() {
-                    draw_shop(&text, game, shop_view, touch_mode);
+                    draw_shop(&text, game, shop_view, &assets.m6, touch_mode);
                 } else if ended.is_none() && *paused {
                     draw_pause(&text, touch_mode, *pause_pick, (pause_buddy_texture(&assets, *pause_buddy), get_time() as f32), (sound.is_on(), sound.music_percent(), sound.effects_percent()));
                 } else if ended.is_none() && bag.open {
@@ -1049,15 +1061,15 @@ mod tests {
         let mut gathered = GatherView::new();
         effects.show_message(config::CAVE_NIGHT_OUT_TEXT);
         for _ in 0..600 {
-            update_screen_effects(&mut effects, &mut gathered, FRAME, true);
+            update_screen_effects(&mut effects, &mut gathered, FRAME, true, false);
         }
         assert_eq!(effects.message(), Some(config::CAVE_NIGHT_OUT_TEXT), "창이 열린 10초 동안 글이 그대로");
         for _ in 0..60 {
-            update_screen_effects(&mut effects, &mut gathered, FRAME, false);
+            update_screen_effects(&mut effects, &mut gathered, FRAME, false, false);
         }
         assert!(effects.message().is_some(), "창을 닫은 뒤 1초에도 보인다");
         for _ in 0..180 {
-            update_screen_effects(&mut effects, &mut gathered, FRAME, false);
+            update_screen_effects(&mut effects, &mut gathered, FRAME, false, false);
         }
         assert!(effects.message().is_none(), "그 뒤에는 사라진다");
     }
@@ -1310,16 +1322,50 @@ mod tests {
     }
 
     #[test]
+    fn words_of_the_clearing_frame_do_not_cover_the_clear_screen_bug_056() {
+        let (mut effects, mut gathered) = (Effects::new(), GatherView::new());
+        let mut g = Game::new(CharacterKind::Niro, SEED);
+        g.gathering.bag.riding_car = true;
+        view::qa::apply(&mut g, view::qa::QaAction::BeforeClear);
+        let mut words = 0;
+        for _ in 0..3600 {
+            let just_cleared = g.update(&PlayerInput::default(), FRAME).contains(&GameEvent::GameCleared);
+            for event in g.take_shop_events() {
+                show_shop_event(&mut effects, &g, event);
+            }
+            for event in g.take_item_events() {
+                effects.on_item_event(event);
+            }
+            words += effects.message().is_some() as usize;
+            update_screen_effects(&mut effects, &mut gathered, FRAME, false, just_cleared);
+            if just_cleared {
+                break;
+            }
+        }
+        assert!(g.is_cleared() && words > 0, "아침에 자동차에서 내린 글이 왔다");
+        assert_eq!(effects.message(), None, "클리어 화면에는 클리어 글만 있다");
+    }
+
+    #[test]
     fn shop_events_become_effects() {
         let mut effects = Effects::new();
-        show_shop_event(&mut effects, ShopEvent::ArmorOff);
+        let mut g = Game::new(CharacterKind::Niro, SEED);
+        show_shop_event(&mut effects, &g, ShopEvent::ArmorOff);
         assert_eq!(effects.message(), Some(config::ARMOR_OFF_TEXT));
-        show_shop_event(&mut effects, ShopEvent::SkatesOff);
+        show_shop_event(&mut effects, &g, ShopEvent::SkatesOff);
         assert_eq!(effects.message(), Some(config::SKATES_OFF_TEXT));
-        show_shop_event(&mut effects, ShopEvent::PoisonSprayed { at: vec2(10.0, 10.0), monsters: 2 });
+        show_shop_event(&mut effects, &g, ShopEvent::PoisonSprayed { at: vec2(10.0, 10.0), monsters: 2 });
         assert_eq!(effects.poison_clouds(), 1);
-        show_shop_event(&mut effects, ShopEvent::HealthPotionUsed { at: vec2(10.0, 10.0), healed: 5 });
+        show_shop_event(&mut effects, &g, ShopEvent::HealthPotionUsed { at: vec2(10.0, 10.0), healed: 5 });
         assert!(effects.heart_sparkle() > 0.0);
+        // 감투 글 (US-161): 몬스터 세계에서는 주인공을 가리지 않게 위쪽에
+        for (event, words) in [(ShopEvent::HatPutOn { at: vec2(10.0, 10.0) }, config::DOKKAEBI_HAT_ON_TEXT), (ShopEvent::HatAlmostOff, config::DOKKAEBI_HAT_ALMOST_OFF_TEXT), (ShopEvent::HatOff, config::DOKKAEBI_HAT_OFF_TEXT)] {
+            show_shop_event(&mut effects, &g, event);
+            assert_eq!(effects.message(), Some(words));
+        }
+        assert!(g.go_to_monster_world());
+        show_shop_event(&mut effects, &g, ShopEvent::HatOff);
+        assert!(effects.world_words_up());
     }
 
     #[test]

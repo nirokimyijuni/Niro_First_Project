@@ -43,10 +43,10 @@ pub fn any_key_pressed() -> bool {
     !get_keys_pressed().is_empty()
 }
 
-/// ↑가 들어가기·나가기가 되는 곳인지 (부모님 결정 2026-11-15): 집 문, 동굴 입구, 동굴 출구에 닿아 있을 때.
+/// ↑가 들어가기·나가기가 되는 곳인지 (부모님 결정 2026-11-15): 집 문, 도깨비 상점 문, 동굴 입구, 동굴 출구에 닿아 있을 때.
 /// 그때 ↑는 점프가 아니라 들어가기다. 다른 곳의 ↑는 지금처럼 점프다. E로 들어가기도 그대로다.
 pub fn up_enters(usable: Option<Usable>) -> bool {
-    matches!(usable, Some(Usable::HouseDoor | Usable::CaveEntrance | Usable::CaveExit | Usable::Gate | Usable::ReturnGate))
+    matches!(usable, Some(Usable::HouseDoor | Usable::DokkaebiShopDoor | Usable::CaveEntrance | Usable::CaveExit | Usable::Gate | Usable::ReturnGate))
 }
 
 /// 키 상태 → 플레이 입력. `up_enters`면 ↑는 점프가 아니다 (들어가기는 `mine_key_down`).

@@ -15,18 +15,18 @@ use super::gathering::{Gathering, Material, Mineable};
 use super::math::{MathQuiz, MathResult};
 use super::miss::Miss;
 use super::monster::SeededRandom;
-use super::monster_world::{dokkaebi_spots, free_spot_to_return, MonsterPlace, MonsterWorld, MonsterWorldEvent, RainOre};
+use super::monster_world::{dokkaebi_shop_door, dokkaebi_spots, free_spot_to_return, MonsterPlace, MonsterWorld, MonsterWorldEvent, RainOre};
 use super::mission::{Mission, MissionEvent, MissionKind, Missions};
 use super::player::{Facing, Player, PlayerInput};
 use super::practice::{practice_spawn_x, PracticeEvent, PracticeMonster};
 use super::settings::Settings;
 use super::tutorial::{Tutorial, TutorialEvent, TutorialFacts};
-use super::shop::{sell_price, Armor, BuyRow, CantBuy, CantSell, CantUse, Pocket, Potion, SellRow, Shop, ShopEvent, ShopItem, SELLABLE};
+use super::shop::{sell_price, Armor, BuyRow, CantBuy, CantSell, CantUse, Pocket, Potion, SellRow, Shop, ShopEvent, ShopItem, ShopKind, SELLABLE};
 use super::weapon::{Weapon, WeaponEvent, Weapons};
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
     ANTENNA_BUTTON_TEXT, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
-    DOKKAEBI_COIN_DROP, DOKKAEBI_QA_SPAWN_DISTANCE, GATE_ENTER_BUTTON_TEXT, GATE_FIRST_DAY,
+    DOKKAEBI_COIN_DROP, DOKKAEBI_HAT_QA_COUNT, DOKKAEBI_QA_SPAWN_DISTANCE, PLAYER_CLUB_COINS, GATE_ENTER_BUTTON_TEXT, GATE_FIRST_DAY,
     MONSTER_PLACE_QA_X, MONSTER_WORLD_ARRIVAL_X, MONSTER_WORLD_QA_SECONDS_BEFORE_MORNING, MONSTER_WORLD_RETURN_SAFE_SECONDS,
     CUBE_CATCH_MOST, CUBE_CATCH_RANGE, CUBE_COUNT, CUBE_SEED_MIX, DEV_FAST_FORWARD_SCALE, ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT,
     ENDER_FRUIT_EATEN_TEXT, MONSTER_WORLD_BORDER_X, MONSTER_WORLD_FAST_FORWARD_SCALE,
@@ -163,6 +163,8 @@ pub enum Usable {
     Cube(usize),
     /// 몬스터 세계의 돌아가는 문 (US-159). 자리는 `Game::return_gate_here`의 `Gate::door`.
     ReturnGate,
+    /// 몬스터 세계의 도깨비 상점 문 (US-160). 자리는 `monster_world::dokkaebi_shop_door`.
+    DokkaebiShopDoor,
 }
 
 impl Usable {
@@ -173,7 +175,7 @@ impl Usable {
             Usable::CaveEntrance => CAVE_ENTER_BUTTON_TEXT,
             Usable::CaveExit => CAVE_EXIT_BUTTON_TEXT,
             Usable::Workbench => WORKBENCH_BUTTON_TEXT,
-            Usable::HouseDoor => HOUSE_DOOR_BUTTON_TEXT,
+            Usable::HouseDoor | Usable::DokkaebiShopDoor => HOUSE_DOOR_BUTTON_TEXT,
             Usable::Antenna => ANTENNA_BUTTON_TEXT,
             Usable::Gate | Usable::ReturnGate => GATE_ENTER_BUTTON_TEXT,
         }
@@ -341,6 +343,9 @@ impl Game {
             return events;
         }
         let world_dt = dt * time_scale;
+        // 감투 시간은 실제 시간이다: 빨리감기 배수를 곱하지 않고, 위에서 멈춘 동안에는 줄지 않는다 (US-161).
+        self.shop_events.extend(self.shop.wear_hat(dt));
+        self.combat.player_is_hidden = self.shop.is_hat_on();
         let stand_still = PlayerInput::default();
         let input = if crafting || shopping { &stand_still } else { input };
 
@@ -585,7 +590,7 @@ impl Game {
                         | CombatEvent::DokkaebiDefeated { .. }
                 )
             });
-            self.drop_dokkaebi_coins(&hits, events);
+            self.pay_for_defeated(&hits, self.weapons.held(), events);
             events.extend(hits.into_iter().map(GameEvent::Combat));
             if !hit_a_monster {
                 self.attack_box(player_rect, events);
@@ -597,7 +602,7 @@ impl Game {
         // 동굴 안에 있는 동안 몬스터(상자 몬스터도)는 모두 멈춘다 (부모님 결정 2026-11-14, REVIEW-021 2번).
         if !self.in_cave {
             let happened = self.combat.update(dt, self.clock.is_night(), player_rect, &self.world);
-            self.drop_dokkaebi_coins(&happened, events);
+            self.pay_for_defeated(&happened, Weapon::Hands, events);
             events.extend(happened.into_iter().map(GameEvent::Combat));
         }
         self.update_practice_monster(dt, player_rect);
@@ -698,7 +703,7 @@ impl Game {
     }
 
     /// W 키나 바꾸기 버튼을 "새로" 눌렀을 때 부른다 (US-053).
-    /// 순서: 맨손 → 칼 → 도끼 → 총 → 맨손. 없는 무기는 건너뛴다.
+    /// 순서: 맨손 → 칼 → 도끼 → 총 → 도깨비 방망이 → 맨손. 없는 무기는 건너뛴다.
     /// 포션·주사기총·엔더열매는 손에 들지 않고 따로 쓴다 (부모님 결정 2026-11-14).
     pub fn switch_weapon(&mut self) {
         let choices: Vec<Weapon> = Weapon::ORDER.into_iter().filter(|w| self.weapons.has(*w)).collect();
@@ -898,6 +903,11 @@ impl Game {
     /// 상점 물건을 살 수 없는 이유. 살 수 있으면 None이다.
     /// 신고 있는 스케이트는 다시 사지 않는다. 포션은 언제나 또 살 수 있고, 갑옷은 더 오래 남은 다이아레어라이트 갑옷을 입고 있을 때만 못 산다.
     pub fn why_cant_buy(&self, item: ShopItem) -> Option<CantBuy> {
+        let already_owned = match item {
+            ShopItem::DokkaebiClub => self.weapons.has(Weapon::DokkaebiClub),
+            ShopItem::DokkaebiHat => self.shop.hats() > 0 || self.shop.is_hat_on(),
+            _ => false,
+        };
         let already_have = item == ShopItem::Skates && self.shop.has_skates();
         let has_better_armor = match item {
             ShopItem::RainbowArmor => self.shop.has_better_armor_than(Armor::Rainbow),
@@ -906,6 +916,8 @@ impl Game {
         };
         if already_have {
             Some(CantBuy::AlreadyHave)
+        } else if already_owned {
+            Some(CantBuy::AlreadyOwned)
         } else if has_better_armor {
             Some(CantBuy::BetterArmorOn)
         } else if self.wallet.coins() < item.price() {
@@ -915,11 +927,13 @@ impl Game {
         }
     }
 
-    /// 상점 화면의 사기 줄들 (`ShopItem::ALL` 순서).
+    /// 열려 있는 상점의 사기 줄들 (`ShopKind::items` 순서).
     pub fn buy_rows(&self) -> Vec<BuyRow> {
-        ShopItem::ALL
-            .into_iter()
-            .map(|item| {
+        self.shop
+            .kind()
+            .items()
+            .iter()
+            .map(|&item| {
                 let reason = self.why_cant_buy(item);
                 BuyRow { item, name: item.name(), price: item.price(), can_buy: reason.is_none(), reason }
             })
@@ -927,7 +941,7 @@ impl Game {
     }
 
     /// 물건을 산다. 못 사면 코인도 물건도 그대로다.
-    /// 포션은 가방에 넣고, 스케이트와 갑옷은 바로 입는다. 무기는 팔지 않는다 (부모님 결정 2026-11-14).
+    /// 포션은 가방에 넣고, 스케이트와 갑옷은 바로 입는다. 도깨비 방망이는 손에 들고 감투는 가방에 넣는다.
     /// 산 물건은 수학 문제 "아이템"으로 세지 않는다 (임시). 점수도 줄지 않는다 (US-069).
     pub fn buy(&mut self, item: ShopItem) -> Result<(), CantBuy> {
         if let Some(reason) = self.why_cant_buy(item) {
@@ -940,6 +954,8 @@ impl Game {
             ShopItem::Skates => self.shop.put_on_skates_when(self.clock.is_night()),
             ShopItem::RainbowArmor => self.shop.put_on_armor(Armor::Rainbow),
             ShopItem::DiamondArmor => self.shop.put_on_armor(Armor::Diamond),
+            ShopItem::DokkaebiClub => self.weapons.add_bought(Weapon::DokkaebiClub),
+            ShopItem::DokkaebiHat => self.shop.add_hat(),
         }
         self.combat.health.set_armored(self.shop.armor().is_some());
         Ok(())
@@ -998,7 +1014,7 @@ impl Game {
     }
 
     /// 지금 E 키나 캐기 버튼을 누르면 쓸 것: 몸 양쪽(등 뒤 포함) `MINE_REACH` 안에서 가장 가까운 하나 (임시-16, 임시-36).
-    /// 집 문만은 바로 앞에 섰을 때다 (`is_in_front_of_door`, 부모님 결정 2026-11-15).
+    /// 집 문과 도깨비 상점 문은 바로 앞에 섰을 때다 (`is_in_front_of_door`, 부모님 결정 2026-11-15).
     /// 거리가 같으면 바라보는 쪽을 먼저 쓴다.
     /// 판이 끝났거나 수학 문제·제작대가 열려 있으면 None이다. 폰 버튼은 Some일 때만 보인다 (글은 `button_text`).
     pub fn usable_in_reach(&self) -> Option<Usable> {
@@ -1012,6 +1028,7 @@ impl Game {
         if self.is_in_monster_world() {
             spots.extend(self.cubes_here().iter().enumerate().map(|(i, rect)| (Usable::Cube(i), *rect)));
             spots.extend(self.return_gate_here().map(|gate| (Usable::ReturnGate, gate.door())));
+            spots.push((Usable::DokkaebiShopDoor, dokkaebi_shop_door()));
         } else if self.in_cave {
             spots.push((Usable::CaveExit, self.cave_world.cave_exit()));
             spots.extend(ready(&self.gathering.ore_lumps).into_iter().map(|(i, rect)| (Usable::OreLump(i), rect)));
@@ -1030,7 +1047,7 @@ impl Game {
             Facing::Left => dx(rect) > 0.0,
         };
         let is_reached = |thing: &Usable, rect: &Rect| match thing {
-            Usable::HouseDoor => is_in_front_of_door(body, *rect),
+            Usable::HouseDoor | Usable::DokkaebiShopDoor => is_in_front_of_door(body, *rect),
             _ => is_reached_on_either_side(body, MINE_REACH, *rect),
         };
         spots
@@ -1074,14 +1091,18 @@ impl Game {
                 self.gather_events.push(GatherEvent::CraftingOpened);
             }
             // 낮에도 밤에도 들어간다 (임시-24).
-            Usable::HouseDoor => {
-                self.shop.open();
-                self.shop_events.push(ShopEvent::Opened);
-            }
+            Usable::HouseDoor => self.open_shop(ShopKind::House),
+            // 도깨비가 남아 있어도 들어간다 (US-160).
+            Usable::DokkaebiShopDoor => self.open_shop(ShopKind::Dokkaebi),
             Usable::Antenna => self.pick_antenna(),
             Usable::Gate => self.enter_monster_world(),
             Usable::ReturnGate => self.leave_monster_world(|at| MonsterWorldEvent::LeftByGate { at }),
         }
+    }
+
+    fn open_shop(&mut self, kind: ShopKind) {
+        self.shop.open_kind(kind);
+        self.shop_events.push(ShopEvent::Opened);
     }
 
     fn leave_cave(&mut self) {
@@ -1155,7 +1176,7 @@ impl Game {
     }
 
     /// 공격 버튼으로 상자를 친다 (임시-63, 임시-64). 몬스터가 맞지 않았을 때만 부른다.
-    /// 도끼면 바라보는 쪽 가장 가까운 상자 하나가 맞는다. 다른 것이면 상자는 그대로이고 처음 한 번만 도끼 안내가 나온다.
+    /// 도끼나 도깨비 방망이면 바라보는 쪽 가장 가까운 상자 하나가 맞는다. 다른 것이면 상자는 그대로이고 처음 한 번만 도끼 안내가 나온다.
     fn attack_box(&mut self, body: Rect, events: &mut Vec<GameEvent>) {
         if self.in_cave {
             return;
@@ -1165,7 +1186,7 @@ impl Game {
         let Some(index) = self.boxes.box_in_reach(body, facing, Weapon::Axe.range()) else {
             return;
         };
-        if held != Weapon::Axe {
+        if !held.breaks_boxes() {
             if self.boxes.take_need_axe_hint() {
                 self.box_events.push(BoxEvent::NeedAxe { at: self.boxes.list[index].rect.center() });
             }
@@ -1419,14 +1440,25 @@ impl Game {
     }
 
     /// 공격이나 독으로 쓰러진 도깨비마다 코인 `DOKKAEBI_COIN_DROP`개가 지갑에 들어온다 (US-147).
-    /// 코인은 주운 것으로 세어 점수와 코인 미션에도 든다. 떨어진 자리는 `DokkaebiCoinsDropped`로 알린다. 한꺼번에 쓰러뜨리기·시민 펑은 부르지 않는다 (경험치도 없다).
-    fn drop_dokkaebi_coins(&mut self, combat_events: &[CombatEvent], events: &mut Vec<GameEvent>) {
+    /// `weapon`이 도깨비 방망이면 그 대신 어느 몬스터든 하나에 `PLAYER_CLUB_COINS`개다 (US-160). 독처럼 무기로 때린 것이 아니면 맨손을 넣는다.
+    /// 코인은 땅에 놓이지 않아서 쌓이지도 사라지지도 않는다. 자리는 `DokkaebiCoinsDropped`·`MonsterTurnedIntoCoins`로 알린다.
+    /// 주운 것으로 세어 점수와 코인 미션에도 든다. 한꺼번에 쓰러뜨리기·큐브·시민 펑은 부르지 않는다.
+    fn pay_for_defeated(&mut self, combat_events: &[CombatEvent], weapon: Weapon, events: &mut Vec<GameEvent>) {
+        let with_club = weapon == Weapon::DokkaebiClub;
         let mut coins = 0;
         for event in combat_events {
-            if let CombatEvent::DokkaebiDefeated { at } = *event {
-                coins += DOKKAEBI_COIN_DROP;
-                events.push(GameEvent::Combat(CombatEvent::DokkaebiCoinsDropped { at, count: DOKKAEBI_COIN_DROP }));
-            }
+            let told = match *event {
+                CombatEvent::ZombieDefeated { at } | CombatEvent::SkeletonDefeated { at } | CombatEvent::DokkaebiDefeated { at } if with_club => {
+                    coins += PLAYER_CLUB_COINS;
+                    CombatEvent::MonsterTurnedIntoCoins { at, count: PLAYER_CLUB_COINS }
+                }
+                CombatEvent::DokkaebiDefeated { at } => {
+                    coins += DOKKAEBI_COIN_DROP;
+                    CombatEvent::DokkaebiCoinsDropped { at, count: DOKKAEBI_COIN_DROP }
+                }
+                _ => continue,
+            };
+            events.push(GameEvent::Combat(told));
         }
         if coins == 0 {
             return;
@@ -1652,15 +1684,17 @@ impl Game {
         if let Some(monster_world) = &mut self.monster_world {
             self.monster_world_events.extend(monster_world.notice_place(body, on_ground));
         }
-        let mut happened = Vec::new();
+        let mut hits = Vec::new();
         if input.attack_pressed {
-            happened = self.combat.attack_with(body, self.player.facing, self.weapons.held_attack(), self.attack_reach());
+            hits = self.combat.attack_with(body, self.player.facing, self.weapons.held_attack(), self.attack_reach());
         }
+        let mut happened = Vec::new();
         if let Some(monster_world) = &self.monster_world {
-            happened.extend(self.combat.update_only_dokkaebis(dt, body, &monster_world.ground));
+            happened = self.combat.update_only_dokkaebis(dt, body, &monster_world.ground);
         }
-        self.drop_dokkaebi_coins(&happened, events);
-        events.extend(happened.into_iter().map(GameEvent::Combat));
+        self.pay_for_defeated(&hits, self.weapons.held(), events);
+        self.pay_for_defeated(&happened, Weapon::Hands, events);
+        events.extend(hits.into_iter().chain(happened).map(GameEvent::Combat));
         self.reward_and_open_return_gate();
         self.pick_rain_ores(dt);
     }
@@ -1774,6 +1808,65 @@ impl Game {
         self.gathering.bag.dia_rarelite_armors -= 1;
         self.shop.put_on_armor(Armor::DiaRarelite);
         self.combat.health.set_armored(true);
+        true
+    }
+
+    /// 도깨비 감투를 지금 쓸 수 없는 이유 (US-161). 쓸 수 있으면 None이다. 어디서나, 낮에도 쓸 수 있다.
+    /// 창이 열렸거나 판이 끝났을 때도 None이다 (`why_cant_use`와 같다).
+    pub fn why_cant_wear_hat(&self) -> Option<CantUse> {
+        if !self.can_use_potion_now() {
+            None
+        } else if self.shop.is_hat_on() {
+            Some(CantUse::HatAlreadyOn)
+        } else if self.shop.hats() == 0 {
+            Some(CantUse::NoneLeft)
+        } else {
+            None
+        }
+    }
+
+    /// 가방의 도깨비 감투를 쓴다 (US-161): `DOKKAEBI_HAT_SECONDS` 실제 초 동안 몬스터가 못 본다. 때려도 풀리지 않는다.
+    /// 썼으면 하나 줄고 `ShopEvent::HatPutOn`이 오고 true. 못 쓰면 개수와 남은 시간 그대로 false.
+    pub fn wear_hat(&mut self) -> bool {
+        if !self.can_use_potion_now() || !self.shop.put_on_hat() {
+            return false;
+        }
+        self.combat.player_is_hidden = true;
+        self.shop_events.push(ShopEvent::HatPutOn { at: self.player.rect().center() });
+        true
+    }
+
+    /// 감투를 쓰고 있어서 몬스터가 주인공을 못 보면 true. 화면은 이때 주인공을 반투명하게 그린다. 남은 시간은 `shop.hat_seconds_left()`.
+    pub fn is_hidden_from_monsters(&self) -> bool {
+        self.shop.is_hat_on()
+    }
+
+    /// 도깨비 방망이를 손에 든다 (`?qa` 전용). 벌써 있으면 들기만 한다. 판이 끝났으면 아무 일 없이 false다.
+    pub fn give_dokkaebi_club(&mut self) -> bool {
+        if self.is_over() {
+            return false;
+        }
+        self.weapons.add_bought(Weapon::DokkaebiClub);
+        true
+    }
+
+    /// 도깨비 감투 `DOKKAEBI_HAT_QA_COUNT`개를 가방에 넣는다 (`?qa` 전용). 판이 끝났으면 아무 일 없이 false다.
+    pub fn put_hats_in_bag(&mut self) -> bool {
+        if self.is_over() {
+            return false;
+        }
+        for _ in 0..DOKKAEBI_HAT_QA_COUNT {
+            self.shop.add_hat();
+        }
+        true
+    }
+
+    /// 도깨비 상점 문 바로 앞으로 옮긴다 (`?qa` 전용). 몬스터 세계가 아니면 먼저 들어간다. 막히는 때는 `go_to_monster_place`와 같다.
+    pub fn go_to_dokkaebi_shop_door(&mut self) -> bool {
+        if !self.go_to_monster_place(MonsterPlace::Shop) {
+            return false;
+        }
+        self.put_player_on_ground(dokkaebi_shop_door().center().x);
         true
     }
 

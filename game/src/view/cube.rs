@@ -1,6 +1,7 @@
 //! 도깨비 골 큐브와 60마리 상 화면 (US-155, US-158, 로건): 땅의 큐브, 쓰기 버튼, 도깨비가 큐브로 쏙 들어가는 모습,
 //! 떨어지는 광석과 주운 개수 글. 무엇이 어디 있고 몇 마리가 잡히는지는 logic이 정하고, 여기는 보여 주기만 한다.
 //! 그림 원본은 `art/three/gol-cube`, `dokkaebi-cube-caught`, `diarare-armor`이다. 번쩍임은 없다.
+//! 도깨비 상점의 방망이·감투·주인 그림(US-160·161, `art/three/dokkaebi-shop`)도 같은 방법이라 여기서 함께 받는다.
 
 use super::assets::FileResult;
 use super::gather::draw_material_icon;
@@ -19,8 +20,16 @@ use crate::logic::sound::Sfx;
 use crate::logic::world::nearest_copy;
 use macroquad::prelude::*;
 
-/// 캐는 큐브, 잡은 도깨비 수, 다이아레어라이트 갑옷. 모두 48×48 픽셀 그림이라 48로 그릴 때 가장 또렷하다.
-const PATHS: [&str; 3] = ["assets/sprites/cube/cube.png", "assets/sprites/cube/caught.png", "assets/sprites/cube/armor.png"];
+/// 캐는 큐브, 잡은 도깨비 수, 다이아레어라이트 갑옷, 도깨비 방망이, 도깨비 감투, 도깨비 상점 주인 (`CubePicture` 순서).
+/// 주인(96×128)만 빼고 48×48 픽셀 그림이라 48로 그릴 때 가장 또렷하다.
+const PATHS: [&str; 6] = [
+    "assets/sprites/cube/cube.png",
+    "assets/sprites/cube/caught.png",
+    "assets/sprites/cube/armor.png",
+    "assets/sprites/dokkaebi-shop/club.png",
+    "assets/sprites/dokkaebi-shop/hat.png",
+    "assets/sprites/dokkaebi-shop/keeper.png",
+];
 pub const PICTURE_SIZE: f32 = 48.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +37,15 @@ pub enum CubePicture {
     Cube,
     Caught,
     Armor,
+    Club,
+    Hat,
+    Shopkeeper,
+}
+
+impl CubePicture {
+    pub fn path(self) -> &'static str {
+        PATHS[self as usize]
+    }
 }
 
 /// 못 받은 그림은 비어 있고 그 그림만 안 그린다.
@@ -54,14 +72,23 @@ impl CubeArt {
             .collect();
         CubeArt { pictures }
     }
+
+    pub fn picture(&self, picture: CubePicture) -> Option<&Texture2D> {
+        self.pictures.get(picture as usize)?.as_ref()
+    }
 }
 
 /// 그림 하나를 가운데 `c`에 48 크기로.
 pub fn draw_picture(art: &CubeArt, picture: CubePicture, c: Vec2, alpha: f32) {
-    if let Some(Some(texture)) = art.pictures.get(picture as usize) {
-        let half = PICTURE_SIZE / 2.0;
-        let params = DrawTextureParams { dest_size: Some(Vec2::splat(PICTURE_SIZE)), ..Default::default() };
-        draw_texture_ex(texture, c.x - half, c.y - half, Color { a: alpha, ..WHITE }, params);
+    draw_picture_sized(art, picture, c, PICTURE_SIZE, alpha);
+}
+
+/// 그림 하나를 가운데 `c`에, 높이 `height`로.
+pub fn draw_picture_sized(art: &CubeArt, picture: CubePicture, c: Vec2, height: f32, alpha: f32) {
+    if let Some(texture) = art.picture(picture) {
+        let size = vec2(height * texture.width() / texture.height(), height);
+        let params = DrawTextureParams { dest_size: Some(size), ..Default::default() };
+        draw_texture_ex(texture, c.x - size.x / 2.0, c.y - size.y / 2.0, Color { a: alpha, ..WHITE }, params);
     }
 }
 
@@ -311,13 +338,15 @@ mod tests {
 
     #[test]
     fn pictures_are_the_chosen_ones_and_48() {
-        let originals = ["gol-cube/game-48.png", "dokkaebi-cube-caught/icon.png", "diarare-armor/icon.png"];
+        let originals = ["gol-cube/game-48.png", "dokkaebi-cube-caught/icon.png", "diarare-armor/icon.png", "dokkaebi-shop/club-b.png", "dokkaebi-shop/hat-b.png", "dokkaebi/dokkaebi-front-96x128.png"];
+        assert_eq!(originals.len(), PATHS.len());
         for (path, original) in CubeArt::paths().zip(originals) {
             let bytes = std::fs::read(format!("{}/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|_| panic!("{path}"));
             let source = std::fs::read(format!("{}/../art/three/{original}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|_| panic!("{original}"));
             assert_eq!(bytes, source, "{path}");
             let image = Image::from_file_with_format(&bytes, Some(ImageFormat::Png)).expect("PNG");
-            assert_eq!((image.width as f32, image.height as f32), (PICTURE_SIZE, PICTURE_SIZE), "{path}");
+            let size = if path.ends_with("keeper.png") { (96.0, 128.0) } else { (PICTURE_SIZE, PICTURE_SIZE) };
+            assert_eq!((image.width as f32, image.height as f32), size, "{path}");
         }
     }
 

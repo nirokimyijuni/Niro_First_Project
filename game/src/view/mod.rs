@@ -13,6 +13,7 @@ pub mod english;
 pub mod gameover;
 pub mod gate;
 pub mod gather;
+pub mod hat;
 pub mod help;
 pub mod hud;
 pub mod items;

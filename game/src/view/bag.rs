@@ -102,6 +102,8 @@ pub enum BagSlot {
     CaughtDokkaebi,
     /// 60마리 상 다이아레어라이트 갑옷 (US-158)
     DiaRareliteArmor,
+    /// 도깨비 감투 (US-161). 도깨비 방망이는 `Weapon`이고, 산 뒤에만 보인다 (US-160)
+    Hat,
 }
 
 /// 세 줄의 이름과 칸 (늘 같은 자리, 임시-73).
@@ -115,18 +117,21 @@ pub fn rows() -> [Vec<BagSlot>; 3] {
     ]
 }
 
-/// "쓰는 것" 줄에서 늘 있는 칸들 다음에 오는 칸. 하나가 없어도 다른 칸이 당겨지지 않는다.
-const HIDDEN_SLOTS: [BagSlot; 4] = [BagSlot::Antenna, BagSlot::Cube, BagSlot::CaughtDokkaebi, BagSlot::DiaRareliteArmor];
-
-/// 숨은 칸들과 그 (줄, 번째).
-fn hidden_slots() -> impl Iterator<Item = ((usize, usize), BagSlot)> {
-    HIDDEN_SLOTS.into_iter().enumerate().map(|(i, slot)| ((1, Pocket::ALL.len() + i), slot))
-}
+/// 늘 있는 칸들 다음에 오는 숨은 칸과 그 (줄, 번째). 하나가 없어도 다른 칸이 당겨지지 않는다.
+/// "쓰는 것" 줄은 꽉 차서 감투는 무기 줄 끝에 둔다.
+const HIDDEN_SLOTS: [((usize, usize), BagSlot); 6] = [
+    ((1, 4), BagSlot::Antenna),
+    ((1, 5), BagSlot::Cube),
+    ((1, 6), BagSlot::CaughtDokkaebi),
+    ((1, 7), BagSlot::DiaRareliteArmor),
+    ((0, 5), BagSlot::Weapon(Weapon::DokkaebiClub)),
+    ((0, 6), BagSlot::Hat),
+];
 
 /// 지금 창에 보이는 칸과 (줄, 번째). 숨은 칸은 얻은 뒤에만 보인다: 못 찾은 사람에게 미리 알려 주지 않는다.
 pub fn shown_slots(game: &Game) -> Vec<((usize, usize), BagSlot)> {
     let always = rows().into_iter().enumerate().flat_map(|(r, slots)| slots.into_iter().enumerate().map(move |(c, slot)| ((r, c), slot)));
-    always.chain(hidden_slots().filter(|(_, slot)| slot_count(game, *slot) > 0)).collect()
+    always.chain(HIDDEN_SLOTS.into_iter().filter(|(_, slot)| slot_count(game, *slot) > 0)).collect()
 }
 
 /// `row`줄 `col`번째 칸.
@@ -147,12 +152,13 @@ pub fn slot_count(game: &Game, slot: BagSlot) -> u32 {
         BagSlot::Cube => bag.cubes,
         BagSlot::CaughtDokkaebi => bag.caught_dokkaebis,
         BagSlot::DiaRareliteArmor => bag.dia_rarelite_armors,
+        BagSlot::Hat => game.shop.hats(),
     }
 }
 
 /// 모든 칸의 개수 (새로 얻었는지 보기용).
 pub fn all_counts(game: &Game) -> Vec<u32> {
-    rows().iter().flatten().chain(&HIDDEN_SLOTS).map(|s| slot_count(game, *s)).collect()
+    rows().iter().flatten().chain(HIDDEN_SLOTS.iter().map(|(_, slot)| slot)).map(|s| slot_count(game, *s)).collect()
 }
 
 /// 가방 창에서 누른 곳.
@@ -167,7 +173,7 @@ pub fn bag_tap_at(point: Vec2) -> Option<BagTap> {
     if CLOSE.contains(point) {
         return Some(BagTap::Close);
     }
-    if let Some((_, slot)) = hidden_slots().find(|((r, c), _)| slot_rect(*r, *c).contains(point)) {
+    if let Some((_, slot)) = HIDDEN_SLOTS.into_iter().find(|((r, c), _)| slot_rect(*r, *c).contains(point)) {
         return Some(BagTap::Slot(slot)); // 없으면 `apply`가 아무 일도 안 한다
     }
     rows().iter().enumerate().find_map(|(r, slots)| {
@@ -341,6 +347,13 @@ impl BagView {
                 }
                 self.close_when_used()
             }
+            BagTap::Slot(BagSlot::Hat) => {
+                self.message = game.why_cant_wear_hat().map(|why| why.text());
+                if self.message.is_none() {
+                    game.wear_hat();
+                }
+                self.close_when_used()
+            }
             BagTap::Slot(BagSlot::Material(_) | BagSlot::CaughtDokkaebi) => false,
         }
     }
@@ -405,7 +418,7 @@ pub fn draw_short_hint(text: &TextPainter, view: &BagView) {
 /// 누르면 쓰는 숨은 칸 아래 띠의 글. 띠가 없는 칸은 None.
 fn use_tag_text(slot: BagSlot) -> Option<&'static str> {
     match slot {
-        BagSlot::Antenna | BagSlot::Cube => Some("쓰기"),
+        BagSlot::Antenna | BagSlot::Cube | BagSlot::Hat => Some("쓰기"),
         BagSlot::DiaRareliteArmor => Some("입기"),
         _ => None,
     }
@@ -433,6 +446,7 @@ fn draw_slot_icon(art: &M6Art, slot: BagSlot, c: Vec2) {
         BagSlot::Cube => cube::draw_picture(&art.cube, CubePicture::Cube, c - vec2(7.0, 10.0), 1.0),
         BagSlot::CaughtDokkaebi => cube::draw_picture(&art.cube, CubePicture::Caught, c - vec2(8.0, 10.0), 1.0),
         BagSlot::DiaRareliteArmor => cube::draw_picture(&art.cube, CubePicture::Armor, c - vec2(7.0, 10.0), 1.0),
+        BagSlot::Hat => cube::draw_picture(&art.cube, CubePicture::Hat, c - vec2(7.0, 10.0), 1.0),
     }
 }
 
@@ -441,6 +455,9 @@ pub const NOTES: Rect = Rect::new(CELLS_LEFT + 5.0 * (CELL + CELL_GAP) + 8.0, RO
 /// 안내 글과 총 범위 글의 바닥선
 const NOTE_BASELINE: f32 = ROW_TOPS[0] + 30.0;
 const RANGE_BASELINE: f32 = ROW_TOPS[0] + 68.0;
+/// 방망이나 감투 칸이 그 자리를 쓰면 두 글을 제목 줄 아래에 한 줄로 쓴다 (왼쪽 끝, 바닥선, 글 사이). 오른쪽 끝은 "닫기" 앞.
+const NOTES_ABOVE: Rect = Rect::new(PANEL.x + 196.0, 74.0, CLOSE.x - 12.0 - (PANEL.x + 196.0), 32.0);
+const NOTES_ABOVE_GAP: f32 = 24.0;
 
 /// 무기 줄 오른쪽 글: 숫자 안내(무기를 가졌을 때), 총을 가졌으면 총 범위 (끝에 닿으면 "최대"). 칸 밖으로 안 나가게 줄인다.
 fn draw_weapon_notes(text: &TextPainter, game: &Game) {
@@ -449,10 +466,19 @@ fn draw_weapon_notes(text: &TextPainter, game: &Game) {
         return;
     }
     let note = crate::config::WEAPON_NUMBERS_HELP_TEXT;
+    let range = owned.contains(&Weapon::Gun).then(|| upgrade::gun_range_line(game.weapons.levels().range(Weapon::Gun)));
+    if shown_slots(game).iter().any(|((row, col), _)| slot_rect(*row, *col).overlaps(&NOTES)) {
+        let baseline = NOTES_ABOVE.bottom() - 9.0;
+        text.left(note, NOTES_ABOVE.x, baseline, upgrade::NOTE_SIZE, WHITE);
+        if let Some(line) = range {
+            let x = NOTES_ABOVE.x + text.width(note, upgrade::NOTE_SIZE) + NOTES_ABOVE_GAP;
+            text.left(&line, x, baseline, upgrade::fit_text_size(text, &line, upgrade::NOTE_SIZE, NOTES_ABOVE.right() - x), MESSAGE_COLOR);
+        }
+        return;
+    }
     let size = upgrade::fit_text_size(text, note, upgrade::NOTE_SIZE, NOTES.w);
     text.left(note, NOTES.x, NOTE_BASELINE, size, WHITE);
-    if owned.contains(&Weapon::Gun) {
-        let line = upgrade::gun_range_line(game.weapons.levels().range(Weapon::Gun));
+    if let Some(line) = range {
         let size = upgrade::fit_text_size(text, &line, upgrade::RANGE_SIZE, NOTES.w);
         text.left(&line, NOTES.x, RANGE_BASELINE, size, MESSAGE_COLOR);
     }
@@ -762,6 +788,48 @@ mod tests {
             assert_eq!(bag_tap_at(cell.center()), Some(BagTap::Slot(*slot)));
         }
         assert_eq!(shown.len(), usual.len() + 3);
+    }
+
+    #[test]
+    fn club_and_hat_cells_show_only_after_buying_and_fit_beside_the_others() {
+        let mut g = Game::new(CharacterKind::Niro, 7);
+        let usual = shown_slots(&g);
+        assert!(!usual.iter().any(|(_, s)| matches!(s, BagSlot::Hat | BagSlot::Weapon(Weapon::DokkaebiClub))));
+        g.give_dokkaebi_club();
+        g.put_hats_in_bag();
+        g.gathering.bag.has_antenna = true;
+        g.gathering.bag.cubes = 1;
+        g.gathering.bag.caught_dokkaebis = 1;
+        g.gathering.bag.dia_rarelite_armors = 1;
+        let shown = shown_slots(&g);
+        assert_eq!(shown.len(), usual.len() + HIDDEN_SLOTS.len());
+        for (i, ((r, c), slot)) in shown.iter().enumerate() {
+            let cell = slot_rect(*r, *c);
+            assert!(cell.right() < PANEL.right() - 8.0, "{slot:?} 판 안");
+            assert!(shown[i + 1..].iter().all(|((r, c), _)| !slot_rect(*r, *c).overlaps(&cell)), "{slot:?}");
+            assert_eq!(bag_tap_at(cell.center()), Some(BagTap::Slot(*slot)));
+        }
+        // 숫자 안내 글이 옮겨 가는 자리: 닫기, 칸, 창 안내 카드와 안 겹친다
+        use crate::logic::window_tips::TipWindow;
+        use crate::view::window_tip::card_rect;
+        assert!(!NOTES_ABOVE.overlaps(&CLOSE) && !NOTES_ABOVE.overlaps(&card_rect(TipWindow::Bag, 10_000.0)));
+        assert!(NOTES_ABOVE.bottom() <= slot_rect(0, 0).y);
+    }
+
+    #[test]
+    fn hat_cell_puts_it_on_and_says_why_not_twice() {
+        let mut g = Game::new(CharacterKind::Niro, 7);
+        let mut v = BagView::new();
+        v.open_bag();
+        assert!(!v.apply(&mut g, BagTap::Slot(BagSlot::Hat), false) && v.message().is_none(), "없는 칸은 아무 일 없다");
+        g.put_hats_in_bag();
+        let had = g.shop.hats();
+        assert!(v.apply(&mut g, BagTap::Slot(BagSlot::Hat), true) && !v.open, "쓰면 닫힌다");
+        assert!(g.is_hidden_from_monsters() && g.shop.hats() == had - 1);
+        v.open_bag();
+        assert!(!v.apply(&mut g, BagTap::Slot(BagSlot::Hat), true) && v.open);
+        assert_eq!(v.message(), Some(crate::config::USE_HAT_ALREADY_ON_TEXT));
+        assert_eq!(g.shop.hats(), had - 1, "줄지 않는다");
     }
 
     #[test]

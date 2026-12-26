@@ -47,6 +47,9 @@ pub enum CombatEvent {
     /// 쓰러진 도깨비가 코인 `count`개를 떨어뜨렸고 이미 지갑에 들어왔다. `at`은 쓰러진 자리 (몸 가운데).
     /// 도깨비마다 하나씩 온다. 맵의 코인을 주운 `GameEvent::CoinsPicked`는 함께 오지 않는다.
     DokkaebiCoinsDropped { at: Vec2, count: u32 },
+    /// 도깨비 방망이로 쓰러뜨린 몬스터가 동전 `count`개로 변했고 이미 지갑에 들어왔다 (US-160). `at`은 쓰러진 자리 (몸 가운데).
+    /// 몬스터마다 하나씩 `…Defeated`와 함께 오고, 도깨비여도 `DokkaebiCoinsDropped`는 오지 않는다.
+    MonsterTurnedIntoCoins { at: Vec2, count: u32 },
     /// 도깨비가 방망이를 내리쳤다. `at`은 방망이가 닿는 자리, 플레이어에게 닿았으면 `hit_player`
     /// (맞았어도 무적 시간이면 체력은 안 준다). 바로 뒤에 맞았을 때만 `PlayerHurt`가 온다.
     DokkaebiClubStruck { at: Vec2, hit_player: bool },
@@ -242,6 +245,9 @@ pub struct Combat {
     pub skeleton_chance: f32,
     /// 지금 며칠째인지 (1부터). 날이 지날수록 몬스터가 많아진다 (`MonstersOnDay`). `Game`이 시계를 보고 채운다.
     pub day_number: u32,
+    /// 도깨비 감투를 써서 몬스터가 플레이어를 못 보면 true (US-161). 다가오지도 때리지도 않고, 날아오던 화살은 몸을 지나간다.
+    /// `Game`이 감투를 보고 채운다. 폭발 시민의 펑은 몬스터가 아니라서 그대로 맞는다.
+    pub player_is_hidden: bool,
     seconds_to_next_spawn: f32,
     random: SeededRandom,
     was_night: bool,
@@ -262,6 +268,7 @@ impl Combat {
             monsters_given_experience: 0,
             skeleton_chance: SKELETON_SPAWN_CHANCE,
             day_number: 1,
+            player_is_hidden: false,
             seconds_to_next_spawn: 0.0,
             random: SeededRandom::new(seed),
             was_night: false,
@@ -298,12 +305,15 @@ impl Combat {
             if is_night {
                 self.spawn_monster_when_ready(step, player_rect, world, &mut events);
             }
-            self.zombies.step(step, player_rect, world, &mut events);
-            let defeated = self.skeletons.step(step, player_rect, world, &mut events);
+            let seen_x = (!self.player_is_hidden).then_some(player_rect.center().x);
+            self.zombies.step(step, seen_x, world, &mut events);
+            let defeated = self.skeletons.step(step, seen_x, world, &mut events);
             self.gain_experience(defeated, &mut events);
             self.defeat_skeletons_touching(player_rect, &mut events);
-            self.get_hurt_by_touching_zombie(player_rect, &mut events);
-            self.get_hurt_by_skeletons(player_rect, &mut events);
+            if !self.player_is_hidden {
+                self.get_hurt_by_touching_zombie(player_rect, &mut events);
+                self.get_hurt_by_skeletons(player_rect, &mut events);
+            }
             self.step_dokkaebis(step, player_rect, world, &mut events);
             time_left -= step;
         }
@@ -595,6 +605,10 @@ impl Combat {
     /// 도깨비를 움직이고, 방망이에 맞았으면 `DOKKAEBI_CLUB_ATTACK`만큼 줄인다. 뿔에 닿는 건 `DOKKAEBI_HORN_ATTACK`(0)이라 아무 일이 없다.
     fn step_dokkaebis(&mut self, step: f32, player_rect: Rect, world: &World, events: &mut Vec<CombatEvent>) {
         if self.dokkaebis.list.is_empty() {
+            return;
+        }
+        if self.player_is_hidden {
+            self.dokkaebis.stand_still(step);
             return;
         }
         if self.dokkaebis.step(step, player_rect, world, events) {

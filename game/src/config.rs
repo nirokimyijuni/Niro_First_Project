@@ -1010,6 +1010,34 @@ pub const USE_ALREADY_WEARING_TEXT: &str = "벌써 입고 있어요";
 pub const SHOP_BETTER_ARMOR_ON_TEXT: &str = "지금 갑옷이 더 좋아요";
 pub const DIA_RARELITE_ARMOR_GOT_TEXT: &str = "다이아레어라이트 갑옷을 얻었어요!";
 
+// ---- M13 도깨비 상점 (US-160·161, D135. 300초와 "때려도 안 풀림"은 확정, 나머지는 임시) ----
+
+/// 도깨비 상점 곳의 왼쪽 끝에서 상점 문 가운데까지 (픽셀). 문 크기와 닿는 거리는 집 문(`HOUSE_DOOR_*`)과 같다.
+pub const DOKKAEBI_SHOP_DOOR_X: f32 = 470.0;
+/// 도깨비 방망이 (플레이어 무기). 강화하지 않은 도끼와 같고 강화는 없다. `DOKKAEBI_CLUB_*`은 도깨비가 휘두르는 방망이다.
+pub const PLAYER_CLUB_NAME: &str = "도깨비 방망이";
+pub const PLAYER_CLUB_HELP_TEXT: &str = "쓰러진 몬스터가 동전으로 변해요";
+pub const PLAYER_CLUB_PRICE: u32 = 3000;
+pub const PLAYER_CLUB_ATTACK: u32 = AXE_ATTACK;
+pub const PLAYER_CLUB_RANGE: f32 = AXE_RANGE;
+/// 방망이로 쓰러뜨린 몬스터 하나가 변하는 동전 수. 원래 주던 코인 대신이고 바로 지갑에 들어온다.
+pub const PLAYER_CLUB_COINS: u32 = 10;
+/// 도깨비 감투: 쓰면 몬스터가 이만큼(실제 초) 주인공을 못 본다. 빨리감기와 상관없다.
+pub const DOKKAEBI_HAT_NAME: &str = "도깨비 감투";
+pub const DOKKAEBI_HAT_HELP_TEXT: &str = "5분 동안 몬스터가 못 봐요. 도깨비도 안 와요";
+pub const DOKKAEBI_HAT_PRICE: u32 = 2000;
+pub const DOKKAEBI_HAT_SECONDS: f32 = 300.0;
+/// 끝나기 이만큼(실제 초) 전에 미리 알려 준다.
+pub const DOKKAEBI_HAT_WARNING_SECONDS: f32 = 10.0;
+pub const DOKKAEBI_HAT_ON_TEXT: &str = "스르륵! 이제 몬스터가 못 봐요";
+pub const DOKKAEBI_HAT_ALMOST_OFF_TEXT: &str = "감투가 곧 사라져요!";
+pub const DOKKAEBI_HAT_OFF_TEXT: &str = "감투가 사라졌어요. 이제 몬스터가 볼 수 있어요";
+pub const USE_HAT_ALREADY_ON_TEXT: &str = "벌써 감투를 쓰고 있어요";
+/// 하나만 가질 수 있는 도깨비 상점 물건을 또 사려고 할 때
+pub const SHOP_ALREADY_OWNED_TEXT: &str = "벌써 있어요";
+/// `?qa`로 한 번에 받는 감투 수
+pub const DOKKAEBI_HAT_QA_COUNT: u32 = 3;
+
 // ---- M8 상점 (stories/backlog.md M8 맨 위 표, docs/02-plan.md D65·D71. 임시-N은 아이·부모가 언제든 바꿀 수 있다) ----
 
 /// 임시-22 집 문 가운데 x (집 그림 가운데). 크기는 집 그림의 문과 같다.

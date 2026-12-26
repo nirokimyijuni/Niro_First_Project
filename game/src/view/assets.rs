@@ -5,7 +5,8 @@
 //! 1) 캐릭터별 네모로 잘라 내고 2) 바깥 종이 배경을 투명하게 만든다.
 
 use super::antenna::AntennaArt;
-use super::cube::CubeArt;
+use super::cube::{CubeArt, CubePicture};
+use super::hat::HatArt;
 use super::gate::GateArt;
 use super::english::{picture_files, picture_path, EnglishArt};
 use super::sky::SkyArt;
@@ -118,15 +119,20 @@ pub fn character_cut(kind: CharacterKind) -> (u32, u32, u32, u32) {
     }
 }
 
-/// 몸 높이가 `body_height`일 때, 안테나까지 넣은 그림 높이.
-pub fn height_with_antenna(kind: CharacterKind, body_height: f32) -> f32 {
-    let (_, y, _, h) = character_cut(kind);
+/// 잘라 낸 그림에서 몸(모자·머리·왕관)이 시작하는 줄. 그 위는 안테나뿐이다.
+pub fn body_top_row(kind: CharacterKind) -> u32 {
     let body_top = match kind {
         CharacterKind::Niro => NIRO_BODY_TOP,
         CharacterKind::Ellie => ELLIE_BODY_TOP,
         CharacterKind::Logan => LOGAN_BODY_TOP,
     };
-    body_height * h as f32 / (y + h - body_top) as f32
+    body_top - character_cut(kind).1
+}
+
+/// 몸 높이가 `body_height`일 때, 안테나까지 넣은 그림 높이.
+pub fn height_with_antenna(kind: CharacterKind, body_height: f32) -> f32 {
+    let (.., h) = character_cut(kind);
+    body_height * h as f32 / (h - body_top_row(kind)) as f32
 }
 
 /// 잘라 낸 그림에서 머리 쪽이 차지하는 비율 (위에서부터, 0~1).
@@ -169,6 +175,8 @@ pub struct Assets {
     pub fireworks: FireworkArt,
     /// 도깨비 그림 (US-147)
     pub dokkaebi: DokkaebiArt,
+    /// 도깨비 감투를 쓴 주인공 (US-161)
+    pub hat: HatArt,
 }
 
 /// 도깨비 그림 네 장 (`DokkaebiFrame::ALL` 순서, 각각 (그림, 같은 모양의 흰 그림)). 못 받은 그림은 비어 있고 그 도깨비 모습만 안 그린다.
@@ -234,6 +242,7 @@ impl M6Art {
             Weapon::Sword => Some(&self.weapon_sword),
             Weapon::Axe => Some(&self.weapon_axe),
             Weapon::Gun => Some(&self.weapon_gun),
+            Weapon::DokkaebiClub => self.cube.picture(CubePicture::Club),
         }
     }
 
@@ -338,9 +347,12 @@ async fn wait_seconds(seconds: f64) {
     }
 }
 
+/// PNG 파일의 첫 8바이트
+const PNG_START: &[u8] = b"\x89PNG\r\n\x1a\n";
+
 /// 받은 파일을 쓸 수 있는지. 그림 대신 웹페이지 글 같은 것이 왔으면(PNG 표시가 없으면) 못 받은 것으로 본다.
 fn is_usable(path: &str, file: &FileResult) -> bool {
-    file.as_ref().is_ok_and(|bytes| !path.ends_with(".png") || bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+    file.as_ref().is_ok_and(|bytes| !path.ends_with(".png") || bytes.starts_with(PNG_START))
 }
 
 /// 없으면 게임을 시작할 수 없는 그림: 캐릭터, 좀비, 스켈레톤, 미스, 무기, 아이템. 나머지 그림은 없으면 그 그림만 안 그린다.
@@ -418,11 +430,18 @@ impl Assets {
         let bytes = head.next().and_then(Result::ok).expect("캐릭터 그림을 불러오지 못했어요");
         let sheet = Image::from_file_with_format(&bytes, Some(ImageFormat::Png))
             .expect("캐릭터 그림(PNG)을 읽지 못했어요");
-        let characters = CharacterKind::ALL.map(|kind| {
-            let texture = Texture2D::from_image(&cut_character(&sheet, kind));
+        let heroes = CharacterKind::ALL.map(|kind| cut_character(&sheet, kind));
+        let characters = [0, 1, 2].map(|i| {
+            let texture = Texture2D::from_image(&heroes[i]);
             texture.set_filter(FilterMode::Linear);
             texture
         });
+        let m6_file = |path: &str| m6_paths.iter().position(|p| p == path).and_then(|i| m6_files[i].as_ref().ok()).filter(|png| png.starts_with(PNG_START));
+        let weapons = [(Weapon::Sword, WEAPON_SWORD_PATH), (Weapon::Axe, WEAPON_AXE_PATH), (Weapon::Gun, WEAPON_GUN_PATH)];
+        let mut weapons: Vec<(Weapon, Image)> = weapons.into_iter().filter_map(|(weapon, path)| Some((weapon, cut_to_ink(m6_file(path)?)))).collect();
+        let whole = |picture: CubePicture| Image::from_file_with_format(m6_file(picture.path())?, Some(ImageFormat::Png)).ok();
+        weapons.extend(whole(CubePicture::Club).map(|image| (Weapon::DokkaebiClub, image)));
+        let hat = HatArt::new(heroes, weapons, whole(CubePicture::Hat));
         let zombie_bytes = head.next().and_then(Result::ok).expect("좀비 그림을 불러오지 못했어요");
         let zombie_image = cut_zombie(&zombie_bytes);
         let pixel_texture = |image: &Image| {
@@ -450,6 +469,7 @@ impl Assets {
             english: EnglishArt::from_files(&english_names, english_files),
             fireworks: FireworkArt::from_files(firework_files),
             dokkaebi: DokkaebiArt::from_files(dokkaebi_files),
+            hat,
         }
     }
 

@@ -1,9 +1,11 @@
 //! 상점 (US-062, US-070, US-071, US-072): 집에 들어가 코인으로 물건을 사고, 금·은·동을 판다.
-//! 산 물건(포션 개수, 스케이트, 갑옷)도 여기 둔다. 코인·무기·가방과 함께 쓰는 일은 `Game::buy`, `Game::sell`이 한다.
+//! 몬스터 세계의 도깨비 상점(US-160)도 같은 상점이고 파는 물건만 다르다 (`ShopKind`).
+//! 산 물건(포션 개수, 스케이트, 갑옷, 도깨비 감투)도 여기 둔다. 코인·무기·가방과 함께 쓰는 일은 `Game::buy`, `Game::sell`이 한다.
 
 use super::gathering::Material;
 use crate::config::{
-    COPPER_SELL_PRICE, DIAMOND_ARMOR_NAME, DIA_RARELITE_ARMOR_SECONDS, ENDER_FRUIT_ALREADY_EATEN_TEXT, USE_HEALTH_FULL_TEXT, USE_NONE_LEFT_TEXT,
+    COPPER_SELL_PRICE, DOKKAEBI_HAT_HELP_TEXT, DOKKAEBI_HAT_NAME, DOKKAEBI_HAT_PRICE, DOKKAEBI_HAT_SECONDS, DOKKAEBI_HAT_WARNING_SECONDS,
+    PLAYER_CLUB_HELP_TEXT, PLAYER_CLUB_NAME, PLAYER_CLUB_PRICE, SHOP_ALREADY_OWNED_TEXT, USE_HAT_ALREADY_ON_TEXT, DIAMOND_ARMOR_NAME, DIA_RARELITE_ARMOR_SECONDS, ENDER_FRUIT_ALREADY_EATEN_TEXT, USE_HEALTH_FULL_TEXT, USE_NONE_LEFT_TEXT,
     SHOP_BETTER_ARMOR_ON_TEXT, USE_ALREADY_WEARING_TEXT, USE_NO_DOKKAEBI_NEAR_TEXT, USE_ONLY_IN_MONSTER_WORLD_TEXT,
     USE_NO_MONSTER_NEAR_TEXT, USE_NO_MONSTER_ON_SCREEN_TEXT, DIAMOND_ARMOR_PRICE, DIAMOND_ARMOR_SECONDS, GOLD_SELL_PRICE, HEALTH_POTION_NAME,
     HEALTH_POTION_PRICE, POISON_POTION_NAME, POISON_POTION_PRICE, RAINBOW_ARMOR_NAME, RAINBOW_ARMOR_PRICE, RAINBOW_ARMOR_SECONDS,
@@ -13,7 +15,7 @@ use crate::config::{
 use macroquad::math::Vec2;
 
 /// 상점에서 파는 물건.
-/// 칼·도끼·총은 팔지 않는다 (부모님 결정 2026-11-14): 무기는 미스·필드에서만 얻는다.
+/// 칼·도끼·총은 팔지 않는다 (부모님 결정 2026-11-14): 도깨비 방망이가 아닌 무기는 미스·필드에서만 얻는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShopItem {
     HealthPotion,
@@ -21,10 +23,34 @@ pub enum ShopItem {
     Skates,
     RainbowArmor,
     DiamondArmor,
+    /// 도깨비 방망이 (US-160). 도깨비 상점에서만 판다.
+    DokkaebiClub,
+    /// 도깨비 감투 (US-161). 도깨비 상점에서만 판다.
+    DokkaebiHat,
+}
+
+/// 어느 상점인지. 파는 물건만 다르고 멈춤·사기·팔기는 같다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShopKind {
+    /// 해변 집 (US-062)
+    #[default]
+    House,
+    /// 몬스터 세계의 도깨비 상점 (US-160)
+    Dokkaebi,
+}
+
+impl ShopKind {
+    /// 이 상점이 파는 물건, 화면에 보여 주는 순서.
+    pub fn items(self) -> &'static [ShopItem] {
+        match self {
+            ShopKind::House => &ShopItem::ALL,
+            ShopKind::Dokkaebi => &[ShopItem::DokkaebiClub, ShopItem::DokkaebiHat],
+        }
+    }
 }
 
 impl ShopItem {
-    /// 상점 화면에 보여 주는 순서.
+    /// 집 상점의 물건, 화면에 보여 주는 순서. 도깨비 상점은 `ShopKind::items`로 본다.
     pub const ALL: [ShopItem; 5] = [
         ShopItem::HealthPotion,
         ShopItem::PoisonPotion,
@@ -41,6 +67,8 @@ impl ShopItem {
             ShopItem::Skates => SKATES_PRICE,
             ShopItem::RainbowArmor => RAINBOW_ARMOR_PRICE,
             ShopItem::DiamondArmor => DIAMOND_ARMOR_PRICE,
+            ShopItem::DokkaebiClub => PLAYER_CLUB_PRICE,
+            ShopItem::DokkaebiHat => DOKKAEBI_HAT_PRICE,
         }
     }
 
@@ -51,6 +79,17 @@ impl ShopItem {
             ShopItem::Skates => SKATES_NAME,
             ShopItem::RainbowArmor => RAINBOW_ARMOR_NAME,
             ShopItem::DiamondArmor => DIAMOND_ARMOR_NAME,
+            ShopItem::DokkaebiClub => PLAYER_CLUB_NAME,
+            ShopItem::DokkaebiHat => DOKKAEBI_HAT_NAME,
+        }
+    }
+
+    /// 상점과 가방에 보여 줄 한 줄 설명. 도깨비 상점 물건에만 있다.
+    pub fn description(self) -> Option<&'static str> {
+        match self {
+            ShopItem::DokkaebiClub => Some(PLAYER_CLUB_HELP_TEXT),
+            ShopItem::DokkaebiHat => Some(DOKKAEBI_HAT_HELP_TEXT),
+            _ => None,
         }
     }
 }
@@ -87,6 +126,8 @@ impl Armor {
 pub enum CantBuy {
     NotEnoughCoins,
     AlreadyHave,
+    /// 도깨비 방망이를 벌써 가졌거나, 도깨비 감투가 가방에 있거나 쓰고 있다 (US-160·161)
+    AlreadyOwned,
     /// 입고 있는 다이아레어라이트 갑옷이 이 갑옷보다 오래 남았다 (US-158)
     BetterArmorOn,
 }
@@ -96,6 +137,7 @@ impl CantBuy {
         match self {
             CantBuy::NotEnoughCoins => SHOP_NOT_ENOUGH_COINS_TEXT,
             CantBuy::AlreadyHave => SHOP_ALREADY_HAVE_TEXT,
+            CantBuy::AlreadyOwned => SHOP_ALREADY_OWNED_TEXT,
             CantBuy::BetterArmorOn => SHOP_BETTER_ARMOR_ON_TEXT,
         }
     }
@@ -134,6 +176,8 @@ pub enum CantUse {
     NoDokkaebiNear,
     /// 다이아레어라이트 갑옷: 벌써 입고 있다
     AlreadyWearing,
+    /// 도깨비 감투: 벌써 쓰고 있다
+    HatAlreadyOn,
 }
 
 impl CantUse {
@@ -147,6 +191,7 @@ impl CantUse {
             CantUse::OnlyInMonsterWorld => USE_ONLY_IN_MONSTER_WORLD_TEXT,
             CantUse::NoDokkaebiNear => USE_NO_DOKKAEBI_NEAR_TEXT,
             CantUse::AlreadyWearing => USE_ALREADY_WEARING_TEXT,
+            CantUse::HatAlreadyOn => USE_HAT_ALREADY_ON_TEXT,
         }
     }
 }
@@ -206,7 +251,7 @@ pub fn sell_price(material: Material) -> Option<u32> {
 /// 상점에서 생긴 일과 산 물건을 쓴 일. `Game::take_shop_events`로 받는다 (GameEvent와 따로).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ShopEvent {
-    /// 집 문으로 상점에 들어갔다.
+    /// 집 문이나 도깨비 상점 문으로 들어갔다. 어느 상점인지는 `Shop::kind`.
     Opened,
     /// 체력 포션을 썼다. `at`은 주인공 몸 가운데, `healed`는 찬 체력.
     HealthPotionUsed { at: Vec2, healed: u32 },
@@ -216,12 +261,19 @@ pub enum ShopEvent {
     SkatesOff,
     /// 갑옷 시간이 끝났다.
     ArmorOff,
+    /// 도깨비 감투를 썼다 (`DOKKAEBI_HAT_ON_TEXT`). `at`은 주인공 몸 가운데.
+    HatPutOn { at: Vec2 },
+    /// 감투가 `DOKKAEBI_HAT_WARNING_SECONDS`초 뒤에 사라진다 (`DOKKAEBI_HAT_ALMOST_OFF_TEXT`). 감투마다 한 번 온다.
+    HatAlmostOff,
+    /// 감투가 사라졌고 몬스터가 다시 본다 (`DOKKAEBI_HAT_OFF_TEXT`).
+    HatOff,
 }
 
 /// 상점 화면과 산 물건. 새 게임을 하면 새로 만든다 (저장은 M9).
 #[derive(Debug, Clone, Default)]
 pub struct Shop {
     is_open: bool,
+    kind: ShopKind,
     health_potions: u32,
     poison_potions: u32,
     skates_on: bool,
@@ -229,6 +281,10 @@ pub struct Shop {
     skate_mornings_left: u32,
     armor: Option<Armor>,
     armor_seconds_left: f32,
+    /// 가방에 있는 도깨비 감투 수.
+    hats: u32,
+    /// 쓴 감투가 사라질 때까지 남은 실제 초. 안 썼으면 0.
+    hat_seconds_left: f32,
 }
 
 impl Shop {
@@ -236,8 +292,20 @@ impl Shop {
         self.is_open
     }
 
+    /// 집 상점을 연다. 게임은 `open_kind`를 쓰고, 이것은 시험이 쓴다.
+    #[allow(dead_code)]
     pub fn open(&mut self) {
+        self.open_kind(ShopKind::House);
+    }
+
+    pub fn open_kind(&mut self, kind: ShopKind) {
+        self.kind = kind;
         self.is_open = true;
+    }
+
+    /// 열려 있는 상점. 닫혀 있으면 마지막에 연 상점이다.
+    pub fn kind(&self) -> ShopKind {
+        self.kind
     }
 
     pub fn close(&mut self) {
@@ -340,6 +408,50 @@ impl Shop {
         }
         self.armor = None;
         true
+    }
+
+    /// 가방에 있는 도깨비 감투 수. 쓰고 있는 것은 세지 않는다.
+    pub fn hats(&self) -> u32 {
+        self.hats
+    }
+
+    pub fn add_hat(&mut self) {
+        self.hats += 1;
+    }
+
+    /// 쓴 감투가 사라질 때까지 남은 실제 초. 빨리감기 배수로 나누지 않는다. 안 썼으면 0이다.
+    pub fn hat_seconds_left(&self) -> f32 {
+        self.hat_seconds_left
+    }
+
+    pub fn is_hat_on(&self) -> bool {
+        self.hat_seconds_left > 0.0
+    }
+
+    /// 감투 하나를 쓴다. 없거나 벌써 쓰고 있으면 그대로 false.
+    pub fn put_on_hat(&mut self) -> bool {
+        if self.hats == 0 || self.is_hat_on() {
+            return false;
+        }
+        self.hats -= 1;
+        self.hat_seconds_left = DOKKAEBI_HAT_SECONDS;
+        true
+    }
+
+    /// 감투 시간을 실제 `dt`초 흘린다. 이번에 끝났으면 `HatOff`, 곧 끝날 때가 되었으면 `HatAlmostOff`.
+    pub fn wear_hat(&mut self, dt: f32) -> Option<ShopEvent> {
+        let before = self.hat_seconds_left;
+        if before <= 0.0 {
+            return None;
+        }
+        self.hat_seconds_left = (before - dt.max(0.0)).max(0.0);
+        if self.hat_seconds_left <= 0.0 {
+            Some(ShopEvent::HatOff)
+        } else if before > DOKKAEBI_HAT_WARNING_SECONDS && self.hat_seconds_left <= DOKKAEBI_HAT_WARNING_SECONDS {
+            Some(ShopEvent::HatAlmostOff)
+        } else {
+            None
+        }
     }
 }
 

@@ -11,6 +11,7 @@ use super::touch::{draw_pickaxe_shape, draw_star, glow_pulse};
 use crate::logic::game::{Game, Usable};
 use crate::config::{CRAFT_IRON_MARK, CRAFT_WOOD_MARK, GATE_ENTER_TAG_TEXT, RETURN_GATE_ENTER_TAG_TEXT, PICKAXE_SHAPE, SLAM_BUTTON_TEXT};
 use crate::logic::gathering::{Bag, Material};
+use crate::logic::monster_world::dokkaebi_shop_door;
 use crate::logic::world::nearest_copy;
 use macroquad::prelude::*;
 
@@ -282,6 +283,7 @@ fn usable_rect(game: &Game, usable: Usable, view_x: f32) -> Option<Rect> {
         Usable::Gate => game.gate_here()?.door(),
         Usable::ReturnGate => game.return_gate_here()?.door(),
         Usable::Cube(i) => *game.cubes_here().get(i)?,
+        Usable::DokkaebiShopDoor => dokkaebi_shop_door(),
     };
     Some(nearest_copy(r, view_x))
 }

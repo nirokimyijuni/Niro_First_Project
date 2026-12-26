@@ -9,14 +9,14 @@
 
 use super::assets::{face_source, Assets, ItemPicture, M6Art};
 use super::coin::draw_coin;
-use super::cube::{draw_picture, CubePicture};
+use super::cube::{draw_picture, draw_picture_sized, CubePicture};
 use super::items::draw_item_picture;
 use super::screen::VIRTUAL_WIDTH;
 use super::shop::{armor_time_text, draw_armor, draw_pocket, draw_skates, Pocket};
 use super::sprites::fit_size;
 use super::text::TextPainter;
 use super::touch::{draw_star, BACK_BUTTON};
-use crate::config::{DAY_PERIODS, EXPERIENCE_PER_LEVEL};
+use crate::config::{DOKKAEBI_HAT_WARNING_SECONDS, DAY_PERIODS, EXPERIENCE_PER_LEVEL};
 use crate::logic::character::CharacterKind;
 use crate::logic::clock::{Clock, Phase};
 use crate::logic::game::Game;
@@ -354,11 +354,15 @@ pub fn draw_effects_and_pockets(text: &TextPainter, game: &Game, art: &M6Art, ti
 
 /// 오른쪽 판 한 칸: 오른쪽 끝을 `right`에 붙인다. 돌려주는 값: 판 왼쪽 끝.
 fn right_pill(text: &TextPainter, right: f32, y: f32, label: &str, icon: impl FnOnce(Vec2)) -> f32 {
+    right_pill_colored(text, right, y, label, WHITE, icon)
+}
+
+fn right_pill_colored(text: &TextPainter, right: f32, y: f32, label: &str, color: Color, icon: impl FnOnce(Vec2)) -> f32 {
     let w = RIGHT_PAD + RIGHT_ICON_W + text.width(label, RIGHT_TEXT) + RIGHT_PAD;
     let x = right - w;
     draw_pill(x, y, w, RIGHT_ROW_H, PANEL);
     icon(vec2(x + RIGHT_PAD + RIGHT_ICON_W / 2.0 - 4.0, y + RIGHT_ROW_H / 2.0));
-    text.left(label, x + RIGHT_PAD + RIGHT_ICON_W, y + RIGHT_ROW_H - 11.0, RIGHT_TEXT, WHITE);
+    text.left(label, x + RIGHT_PAD + RIGHT_ICON_W, y + RIGHT_ROW_H - 11.0, RIGHT_TEXT, color);
     x
 }
 
@@ -378,6 +382,29 @@ pub fn draw_coins_and_clock(text: &TextPainter, clock: &Clock, coins: u32) {
         Phase::Day => draw_sun_icon(c, 8.0),
         Phase::Night => draw_moon_icon(c, 11.0),
     });
+}
+
+/// 감투 남은 시간 판 (US-161): 시계 바로 아래. 효과 줄은 물건을 다 가지면 꽉 차서 여기에 따로 둔다.
+const HAT_ROW_Y: f32 = RIGHT_ROW2_Y + RIGHT_ROW_H + 4.0;
+/// 곧 사라질 때의 글자 색
+const HAT_ALMOST_OFF: Color = Color::new(1.0, 0.72, 0.30, 1.0);
+
+/// 감투를 쓴 동안 (남은 시간 글, 곧 사라지는지). 안 썼으면 None. 감투 시간은 빨리감기와 상관없는 실제 시간이다.
+pub fn hat_time(game: &Game) -> Option<(String, bool)> {
+    let left = game.shop.hat_seconds_left();
+    game.is_hidden_from_monsters().then(|| (armor_time_text(left, 1.0), left <= DOKKAEBI_HAT_WARNING_SECONDS))
+}
+
+pub fn draw_hat_time(text: &TextPainter, game: &Game, art: &M6Art) {
+    if let Some((time, almost_off)) = hat_time(game) {
+        let color = if almost_off { HAT_ALMOST_OFF } else { WHITE };
+        right_pill_colored(text, RIGHT_COLUMN_RIGHT, HAT_ROW_Y, &time, color, |c| draw_picture_sized(&art.cube, CubePicture::Hat, c, 34.0, 1.0));
+    }
+}
+
+/// 감투 판의 아래 끝 (쓴 동안만). 큰 글이 그 아래에 놓인다.
+pub fn hat_bottom(game: &Game) -> Option<f32> {
+    hat_time(game).map(|_| HAT_ROW_Y + RIGHT_ROW_H)
 }
 
 /// 아래 가운데: 지금 든 무기 칸 하나. 맨손이면 주먹.
@@ -505,6 +532,24 @@ mod tests {
         bag.syringe_guns = 1;
         bag.ender_fruits = 2;
         g
+    }
+
+    #[test]
+    fn hat_time_shows_real_time_only_while_it_is_on() {
+        let mut g = full_game();
+        assert!(hat_time(&g).is_none() && hat_bottom(&g).is_none());
+        g.put_hats_in_bag();
+        assert!(g.wear_hat());
+        assert_eq!(hat_time(&g), Some(("5분".to_string(), false)));
+        g.update(&crate::logic::player::PlayerInput::default(), 1.0);
+        assert_eq!(hat_time(&g), Some(("4분 59초".to_string(), false)));
+        // 가방·QA 표·폰 버튼과 안 겹친다
+        let pill = Rect::new(660.0, HAT_ROW_Y, RIGHT_COLUMN_RIGHT - 660.0, RIGHT_ROW_H);
+        assert!(!pill.overlaps(&bag_button_rect(true)) && !pill.overlaps(&crate::view::qa::QA_BADGE) && !pill.overlaps(&BACK_BUTTON));
+        assert!(pocket_tap_rects(&g).iter().all(|(_, r)| !r.overlaps(&pill)));
+        for b in play_buttons_with_mine(true, true) {
+            assert!(!button_touches_rect(&b, pill), "{:?}", b.kind);
+        }
     }
 
     #[test]

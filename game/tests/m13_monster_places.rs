@@ -222,13 +222,18 @@ fn a_car_crosses_the_bridges_too_and_the_river_is_not_hot() {
 }
 
 #[test]
-fn there_is_nothing_to_enter_anywhere() {
+fn the_only_thing_to_enter_is_the_shop_door() {
     let mut g = arrived(1);
     g.combat.dokkaebis.list.truncate(1);
     for place in MonsterPlace::ALL {
         for step in 0..192 {
             stand_at(&mut g, place.area().x + step as f32 * 10.0);
-            assert!(matches!(g.usable_in_reach(), None | Some(logic::game::Usable::Cube(_))), "{place:?}");
+            match g.usable_in_reach() {
+                None | Some(logic::game::Usable::Cube(_)) => {}
+                // US-160부터 도깨비 상점에 들어간다
+                Some(logic::game::Usable::DokkaebiShopDoor) => assert_eq!(place, MonsterPlace::Shop),
+                other => panic!("{place:?}: {other:?}"),
+            }
         }
     }
 }

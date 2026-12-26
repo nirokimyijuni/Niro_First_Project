@@ -138,7 +138,8 @@ impl Skeleton {
         }
     }
 
-    fn step(&mut self, step: f32, player_x: f32, world: &World, shots: &mut Vec<Projectile>, events: &mut Vec<CombatEvent>) {
+    /// `player_x`가 None이면 플레이어를 못 봐서 (도깨비 감투, US-161) 걷지도 쏘지도 않고, 쏘기까지 남은 시간도 멈춘다.
+    fn step(&mut self, step: f32, player_x: Option<f32>, world: &World, shots: &mut Vec<Projectile>, events: &mut Vec<CombatEvent>) {
         self.hit_flash_seconds_left = (self.hit_flash_seconds_left - step).max(0.0);
         if self.is_waiting() {
             self.wait_seconds_left = (self.wait_seconds_left - step).max(0.0);
@@ -149,6 +150,10 @@ impl Skeleton {
             self.jump(step, world);
             return;
         }
+        let Some(player_x) = player_x else {
+            self.state = SkeletonState::Standing;
+            return;
+        };
 
         let weapon = self.stage.weapon();
         let distance = shortest_dx(self.rect().center().x, player_x).abs();
@@ -311,10 +316,9 @@ impl Skeletons {
         self.projectiles.retain(|shot| shortest_dx(player_x, shot.rect().center().x).abs() <= FORGET_DISTANCE);
     }
 
-    /// 밤에 짧은 시간 `step` 동안: 피하고, 움직이고, 쏘고, 날린다. 튕긴 공격에 쓰러진 수를 돌려준다.
-    pub fn step(&mut self, step: f32, player_rect: Rect, world: &World, events: &mut Vec<CombatEvent>) -> u32 {
+    /// 밤에 짧은 시간 `step` 동안: 피하고, 움직이고, 쏘고, 날린다. 튕긴 공격에 쓰러진 수를 돌려준다. `player_x`가 None이면 플레이어를 못 본다.
+    pub fn step(&mut self, step: f32, player_x: Option<f32>, world: &World, events: &mut Vec<CombatEvent>) -> u32 {
         self.dodge_bounced_attacks(events);
-        let player_x = player_rect.center().x;
         for skeleton in &mut self.list {
             skeleton.step(step, player_x, world, &mut self.projectiles, events);
         }
