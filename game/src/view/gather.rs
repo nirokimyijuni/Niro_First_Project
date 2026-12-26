@@ -269,6 +269,8 @@ fn usable_rect(game: &Game, usable: Usable, view_x: f32) -> Option<Rect> {
         Usable::Tree(i) => game.gathering.trees.get(i)?.rect,
         Usable::OreLump(i) => return Some(game.gathering.ore_lumps.get(i)?.rect),
         Usable::CaveExit => return Some(game.cave_world.cave_exit()),
+        Usable::Antenna if game.in_cave => return game.antenna_here(),
+        Usable::Antenna => game.antenna_here()?,
         Usable::CaveEntrance => game.world.cave_entrance()?,
         Usable::Workbench => game.world.workbench()?,
         Usable::HouseDoor => game.world.house_door()?,

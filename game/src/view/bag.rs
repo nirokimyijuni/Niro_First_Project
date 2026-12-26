@@ -5,6 +5,7 @@
 //! 쓰는 것·무기 칸을 누르면 쓰거나 손에 들고 창이 바로 닫힌다 (부모님 확정). 쓸 수 있는지는 logic이 정한다.
 //! 쓸 수 없으면 창은 그대로이고, logic이 알려 준 까닭(`Game::why_cant_use`)을 창 안에 보인다. 곡괭이 칸은 쓰는 법을 보인다 (D97).
 
+use super::antenna::draw_antenna_icon;
 use super::assets::{ItemPicture, M6Art};
 use super::gather::{draw_material_icon, draw_pickaxe, recipe_line};
 use super::hud::draw_pill;
@@ -17,7 +18,7 @@ use super::text::TextPainter;
 use super::touch::draw_star;
 use super::upgrade::{self, UpgradeView};
 use crate::config::{
-    BAG_FLASH_SECONDS, BAG_NAME_TEXT, DIAMOND_PICKAXE_HOW_TEXT, DIAMOND_PICKAXE_HOW_TOUCH_TEXT, KEY_HINT_SECONDS, PICKAXE_HOW_TEXT, PICKAXE_HOW_TOUCH_TEXT,
+    ANTENNA_FOUND_TEXT, BAG_FLASH_SECONDS, BAG_NAME_TEXT, DIAMOND_PICKAXE_HOW_TEXT, DIAMOND_PICKAXE_HOW_TOUCH_TEXT, KEY_HINT_SECONDS, PICKAXE_HOW_TEXT, PICKAXE_HOW_TOUCH_TEXT,
 };
 use crate::logic::game::Game;
 use crate::logic::gathering::Material;
@@ -88,6 +89,8 @@ pub enum BagSlot {
     DiamondPickaxe,
     Pocket(Pocket),
     Material(Material),
+    /// 안테나 (US-151). 가졌을 때만 칸이 보인다 (`shown_slots`).
+    Antenna,
 }
 
 /// 세 줄의 이름과 칸 (늘 같은 자리, 임시-73).
@@ -99,6 +102,16 @@ pub fn rows() -> [Vec<BagSlot>; 3] {
         Pocket::ALL.into_iter().map(BagSlot::Pocket).collect(),
         Material::ALL.into_iter().map(BagSlot::Material).collect(),
     ]
+}
+
+/// 안테나 칸의 (줄, 번째): "쓰는 것" 줄에서 늘 있는 칸들 다음.
+const ANTENNA_CELL: (usize, usize) = (1, Pocket::ALL.len());
+
+/// 지금 창에 보이는 칸과 (줄, 번째). 안테나는 찾은 뒤에만 보인다: 못 찾은 사람에게 미리 알려 주지 않는다.
+pub fn shown_slots(game: &Game) -> Vec<((usize, usize), BagSlot)> {
+    let always = rows().into_iter().enumerate().flat_map(|(r, slots)| slots.into_iter().enumerate().map(move |(c, slot)| ((r, c), slot)));
+    let antenna = (slot_count(game, BagSlot::Antenna) > 0).then_some((ANTENNA_CELL, BagSlot::Antenna));
+    always.chain(antenna).collect()
 }
 
 /// `row`줄 `col`번째 칸.
@@ -115,12 +128,13 @@ pub fn slot_count(game: &Game, slot: BagSlot) -> u32 {
         BagSlot::DiamondPickaxe => bag.has_diamond_pickaxe as u32,
         BagSlot::Pocket(p) => p.count(game),
         BagSlot::Material(m) => bag.count(m),
+        BagSlot::Antenna => bag.has_antenna as u32,
     }
 }
 
 /// 모든 칸의 개수 (새로 얻었는지 보기용).
 pub fn all_counts(game: &Game) -> Vec<u32> {
-    rows().iter().flatten().map(|s| slot_count(game, *s)).collect()
+    rows().iter().flatten().chain([&BagSlot::Antenna]).map(|s| slot_count(game, *s)).collect()
 }
 
 /// 가방 창에서 누른 곳.
@@ -134,6 +148,9 @@ pub enum BagTap {
 pub fn bag_tap_at(point: Vec2) -> Option<BagTap> {
     if CLOSE.contains(point) {
         return Some(BagTap::Close);
+    }
+    if slot_rect(ANTENNA_CELL.0, ANTENNA_CELL.1).contains(point) {
+        return Some(BagTap::Slot(BagSlot::Antenna)); // 없으면 `apply`가 아무 일도 안 한다
     }
     rows().iter().enumerate().find_map(|(r, slots)| {
         slots.iter().enumerate().find(|(c, _)| slot_rect(r, *c).contains(point)).map(|(_, s)| BagTap::Slot(*s))
@@ -287,6 +304,10 @@ impl BagView {
                 self.message = Some(pickaxe_how_text(true, touch_mode));
                 false
             }
+            BagTap::Slot(BagSlot::Antenna) => {
+                self.message = Some(ANTENNA_FOUND_TEXT);
+                false
+            }
             BagTap::Slot(BagSlot::Material(_)) => false,
         }
     }
@@ -350,6 +371,7 @@ fn draw_slot_icon(art: &M6Art, slot: BagSlot, c: Vec2) {
         BagSlot::DiamondPickaxe => draw_item_picture(art, ItemPicture::DiamondPickaxe, c, ICON * 1.05),
         BagSlot::Pocket(p) => draw_pocket(p, art, c, ICON * 0.9),
         BagSlot::Material(m) => draw_material_icon(m, c, ICON * 0.8),
+        BagSlot::Antenna => draw_antenna_icon(&art.antenna, c, CELL * 0.86, get_time() as f32),
     }
 }
 
@@ -398,34 +420,34 @@ pub fn draw_bag_window(text: &TextPainter, game: &Game, art: &M6Art, view: &BagV
     let held = game.weapons.held();
     let levels = game.weapons.levels();
     draw_weapon_notes(text, game);
-    for (r, slots) in rows().iter().enumerate() {
-        text.left(ROW_NAMES[r], ROW_LABEL_X, ROW_TOPS[r] + CELL / 2.0 + 10.0, ROW_LABEL_SIZE, WHITE);
-        for (c, slot) in slots.iter().enumerate() {
-            let cell = slot_rect(r, c);
-            let n = slot_count(game, *slot);
-            draw_rectangle(cell.x, cell.y, cell.w, cell.h, CELL_FILL);
-            draw_rectangle_lines(cell.x, cell.y, cell.w, cell.h, 3.0, CELL_LINE);
-            draw_slot_icon(art, *slot, cell.center() - vec2(0.0, 4.0));
-            if n == 0 {
-                draw_rectangle(cell.x + 2.0, cell.y + 2.0, cell.w - 4.0, cell.h - 4.0, FADE);
-            } else if matches!(slot, BagSlot::Pocket(_) | BagSlot::Material(_)) {
-                let label = n.to_string();
-                text.left(&label, cell.right() - 6.0 - text.width(&label, COUNT_SIZE), cell.bottom() - 6.0, COUNT_SIZE, WHITE);
-            }
-            if let (BagSlot::Weapon(w), true) = (slot, n > 0) {
-                // 강화 (US-130): 공격력 숫자, 강화했으면 "+n", 방금 강화했으면 반짝
-                upgrade::draw_cell_flash(cell, upgrade.flash(*w), t);
-                upgrade::draw_cell_numbers(text, cell, *w, levels.attack(*w), levels.level(*w));
-            }
-            if *slot == BagSlot::Weapon(held) {
-                draw_rectangle_lines(cell.x - 3.0, cell.y - 3.0, cell.w + 6.0, cell.h + 6.0, 5.0, HELD_RING);
-            }
-            if let (BagSlot::Pocket(p), false) = (slot, touch_mode) {
-                // 쓰는 것 칸 옆 PC 키 글자 (1, 2, R, 3)
-                let key = vec2(cell.x + 12.0, cell.y + 12.0);
-                draw_circle(key.x, key.y, KEY_SIZE * 0.6, KEY_FILL);
-                text.centered(pocket_key_label(*p), key.x, key.y + KEY_SIZE * 0.36, KEY_SIZE, WHITE);
-            }
+    for (name, top) in ROW_NAMES.iter().zip(ROW_TOPS) {
+        text.left(name, ROW_LABEL_X, top + CELL / 2.0 + 10.0, ROW_LABEL_SIZE, WHITE);
+    }
+    for ((r, c), slot) in &shown_slots(game) {
+        let cell = slot_rect(*r, *c);
+        let n = slot_count(game, *slot);
+        draw_rectangle(cell.x, cell.y, cell.w, cell.h, CELL_FILL);
+        draw_rectangle_lines(cell.x, cell.y, cell.w, cell.h, 3.0, CELL_LINE);
+        draw_slot_icon(art, *slot, cell.center() - vec2(0.0, 4.0));
+        if n == 0 {
+            draw_rectangle(cell.x + 2.0, cell.y + 2.0, cell.w - 4.0, cell.h - 4.0, FADE);
+        } else if matches!(slot, BagSlot::Pocket(_) | BagSlot::Material(_)) {
+            let label = n.to_string();
+            text.left(&label, cell.right() - 6.0 - text.width(&label, COUNT_SIZE), cell.bottom() - 6.0, COUNT_SIZE, WHITE);
+        }
+        if let (BagSlot::Weapon(w), true) = (slot, n > 0) {
+            // 강화 (US-130): 공격력 숫자, 강화했으면 "+n", 방금 강화했으면 반짝
+            upgrade::draw_cell_flash(cell, upgrade.flash(*w), t);
+            upgrade::draw_cell_numbers(text, cell, *w, levels.attack(*w), levels.level(*w));
+        }
+        if *slot == BagSlot::Weapon(held) {
+            draw_rectangle_lines(cell.x - 3.0, cell.y - 3.0, cell.w + 6.0, cell.h + 6.0, 5.0, HELD_RING);
+        }
+        if let (BagSlot::Pocket(p), false) = (slot, touch_mode) {
+            // 쓰는 것 칸 옆 PC 키 글자 (1, 2, R, 3)
+            let key = vec2(cell.x + 12.0, cell.y + 12.0);
+            draw_circle(key.x, key.y, KEY_SIZE * 0.6, KEY_FILL);
+            text.centered(pocket_key_label(*p), key.x, key.y + KEY_SIZE * 0.36, KEY_SIZE, WHITE);
         }
     }
 
@@ -593,6 +615,29 @@ mod tests {
         assert!(!v.apply(&mut g, BagTap::Slot(BagSlot::DiamondPickaxe), true));
         assert_eq!(v.message(), Some(DIAMOND_PICKAXE_HOW_TOUCH_TEXT));
         assert!(!PICKAXE_HOW_TOUCH_TEXT.contains('E') && !DIAMOND_PICKAXE_HOW_TOUCH_TEXT.contains('E'));
+    }
+
+    #[test]
+    fn antenna_cell_shows_only_after_it_is_found() {
+        let mut g = game();
+        let mut v = BagView::new();
+        v.watch(all_counts(&g));
+        v.open_bag();
+        let cell = slot_rect(ANTENNA_CELL.0, ANTENNA_CELL.1);
+        let before = shown_slots(&g);
+        assert_eq!(before.len(), rows().iter().flatten().count(), "못 찾았으면 칸이 늘지 않는다");
+        let tap = bag_tap_at(cell.center()).unwrap();
+        assert!(!v.apply(&mut g, tap, false) && v.message().is_none(), "없으면 눌러도 아무 일 없다");
+        g.gathering.bag.has_antenna = true;
+        assert_eq!(shown_slots(&g).last(), Some(&(ANTENNA_CELL, BagSlot::Antenna)));
+        for ((r, c), slot) in before {
+            assert!(!slot_rect(r, c).overlaps(&cell), "{slot:?} 칸과 겹친다");
+        }
+        assert!(PANEL.contains(cell.point()) && PANEL.contains(vec2(cell.right(), cell.bottom())));
+        assert!(!v.apply(&mut g, tap, false) && v.open, "창은 그대로");
+        assert_eq!(v.message(), Some(ANTENNA_FOUND_TEXT));
+        v.watch(all_counts(&g));
+        assert!(v.flash() > 0.0, "주우면 장난감 상자가 반짝인다");
     }
 
     #[test]

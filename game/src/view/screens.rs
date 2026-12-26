@@ -3,6 +3,7 @@
 //! 플레이 중에는 logic 시계의 `sky_darkness`(0 한낮 ~ 1 한밤)로 낮 그림과 밤 그림을 부드럽게 섞는다
 //! (D9, D10): 노을 때 하늘 아래가 주황·분홍, 밤에는 남색 하늘에 별. 해·달은 시계를 따라 호를 그린다 (D31).
 
+use super::antenna::draw_antenna;
 use super::assets::{height_with_antenna, Assets};
 use super::boxes;
 use super::coin::draw_coins;
@@ -549,6 +550,10 @@ pub fn draw_play(
     }
     if ended.is_none() {
         gather::draw_usable_glow(game, view_x, time());
+    }
+    // 안테나 (US-151): 맵에서는 화면에 가까운 자리로, 동굴 안은 그대로. 작아서 손 닿는 물건 빛에 묻히지 않게 그 위에 그린다
+    if let Some(r) = game.antenna_here() {
+        draw_antenna(&assets.m6.antenna, if on_map { nearest_copy(r, view_x) } else { r }, time());
     }
 
     let player = &game.player;

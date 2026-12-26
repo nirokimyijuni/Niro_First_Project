@@ -132,6 +132,8 @@ pub struct Bag {
     pub has_ender_power: bool,
     /// 자동차를 타고 있으면 true (US-080). 탄 뒤 처음 오는 06:00에 내린다.
     pub riding_car: bool,
+    /// 주운 안테나 (US-151). 곡괭이처럼 있고 없고만 있다. 새 게임이 될 때까지 없어지지 않는다.
+    pub has_antenna: bool,
 }
 
 impl Bag {

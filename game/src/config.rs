@@ -803,6 +803,33 @@ pub const CAVE_ENTER_BUTTON_TEXT: &str = "들어가기";
 pub const CAVE_EXIT_BUTTON_TEXT: &str = "나가기";
 pub const WORKBENCH_BUTTON_TEXT: &str = "만들기";
 
+// ---- M13 안테나 (US-151, D123·D124) ----
+
+/// 일반 플레이에서 안테나가 보이고 주워지는지. 저승문(US-152)이 생기면 true로 바꾼다. 그 전에는 `?qa`에서만 켠다.
+pub const ANTENNA_IN_NORMAL_PLAY: bool = false;
+/// 안테나 자리를 상자·몬스터·문제 뽑기와 따로 굴리려고 게임 시드에 섞는 값
+pub const ANTENNA_SEED_MIX: u32 = 0x5EED_0151;
+/// 안테나 크기 (가로와 세로가 같다, 픽셀)
+pub const ANTENNA_SIZE: f32 = 48.0;
+/// 안테나 양옆으로 이만큼 안에는 상자·나무·문 같은 것이 없다 (픽셀)
+pub const ANTENNA_CLEAR_AROUND: f32 = 16.0;
+/// 빈자리를 찾아보는 최대 횟수. 다 써도 없으면 `ANTENNA_FALLBACK_X`에 놓는다.
+pub const ANTENNA_SPOT_TRIES: usize = 200;
+/// 기본 자리 (몸 가운데 x): 동굴 입구와 화산 바위 사이. 상자가 절대 놓이지 않는 곳이다 (`BOX_CLEAR_AROUND_CAVE`).
+pub const ANTENNA_FALLBACK_X: f32 = 1180.0;
+/// 미스가 숨는 큰 돌·바위 그림의 폭 (픽셀). 안테나가 그 뒤에 가리지 않게 비운다.
+pub const ANTENNA_HIDE_SPOT_WIDTH: f32 = 116.0;
+/// 집 그림의 왼쪽·오른쪽 끝 (지붕 처마까지, `view/places.rs`의 집과 같다). 안테나는 이 안에 놓지 않는다 (아이 결정: 집은 아니야).
+pub const ANTENNA_HOUSE_LEFT: f32 = 3379.0;
+pub const ANTENNA_HOUSE_RIGHT: f32 = 3731.0;
+/// `?qa`로 안테나를 놓을 때 플레이어 몸 가운데에서 떨어진 거리 (픽셀). `MINE_REACH` 안이라 바로 주울 수 있다.
+pub const ANTENNA_QA_DISTANCE: f32 = 80.0;
+/// `?qa`로 놓을 때 자리가 막혀 있으면 안테나 폭만큼씩 멀리, 앞뒤로 이만큼 번 찾아본다.
+pub const ANTENNA_QA_TRIES: usize = 20;
+/// 폰 버튼 글과 주웠을 때 글
+pub const ANTENNA_BUTTON_TEXT: &str = "줍기";
+pub const ANTENNA_FOUND_TEXT: &str = "안테나를 찾았어요!";
+
 // ---- M8 상점 (stories/backlog.md M8 맨 위 표, docs/02-plan.md D65·D71. 임시-N은 아이·부모가 언제든 바꿀 수 있다) ----
 
 /// 임시-22 집 문 가운데 x (집 그림 가운데). 크기는 집 그림의 문과 같다.

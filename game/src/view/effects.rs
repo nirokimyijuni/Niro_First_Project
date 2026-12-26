@@ -14,7 +14,7 @@ use super::sprites::{fit_size, flip_weapon};
 use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
 use crate::config::{
-    CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, ENDER_FRUIT_EATEN_TEXT, MISS_FOUND_TEXT, POISON_RANGE,
+    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, ENDER_FRUIT_EATEN_TEXT, MISS_FOUND_TEXT, POISON_RANGE,
     DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
@@ -256,6 +256,12 @@ impl Effects {
     pub fn on_miss_found(&mut self, at: Vec2) {
         self.burst(BurstKind::Found, at);
         self.show_message(MISS_FOUND_TEXT);
+    }
+
+    /// 안테나를 주웠다 (US-151): 별이 퍼지고 "안테나를 찾았어요!"
+    pub fn on_antenna_found(&mut self, at: Vec2) {
+        self.burst(BurstKind::Found, at);
+        self.show_message(ANTENNA_FOUND_TEXT);
     }
 
     pub fn on_citizen_popped(&mut self, at: Vec2) {
@@ -914,6 +920,16 @@ mod tests {
         assert!(e.bursts.is_empty());
         e.update(HEART_SPARKLE_SECONDS);
         assert_eq!(e.heart_sparkle(), 0.0);
+    }
+
+    #[test]
+    fn antenna_found_sparkles_with_words_then_goes_away() {
+        let mut e = Effects::new();
+        e.on_antenna_found(vec2(300.0, 396.0));
+        assert_eq!(e.message(), Some(ANTENNA_FOUND_TEXT));
+        assert!(e.bursts.iter().any(|b| b.kind == BurstKind::Found && b.at == vec2(300.0, 396.0)));
+        e.update(MESSAGE_SECONDS.max(BURST_SECONDS) + 0.1);
+        assert!(e.bursts.is_empty() && e.message().is_none());
     }
 
     #[test]

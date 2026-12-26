@@ -2,6 +2,7 @@
 //! Esc로 나갔다가 새 게임을 하면 `Game::new`로 새로 만든다.
 
 
+use super::antenna::{is_free_spot, Antenna, AntennaPlace};
 use super::boxes::{BoxEvent, BoxMonster, Boxes, Surprise, SurpriseItem};
 use super::character::CharacterKind;
 use super::citizen::Citizens;
@@ -21,6 +22,7 @@ use super::shop::{sell_price, Armor, BuyRow, CantBuy, CantSell, CantUse, Pocket,
 use super::weapon::{Weapon, WeaponEvent, Weapons};
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
+    ANTENNA_BUTTON_TEXT, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
     DOKKAEBI_COIN_DROP, DOKKAEBI_QA_SPAWN_DISTANCE,
     CAVE_AWAY_Y, CAVE_ENTER_BUTTON_TEXT, CAVE_ENTRANCE_X, CAVE_EXIT_BUTTON_TEXT, CAVE_NAME, CAVE_OPEN_AT_NIGHT, CRAFTING_PAUSES_GAME,
     DAYS_TO_CLEAR, MATH_ITEMS_PER_QUESTION, MINE_BUTTON_TEXT, MINE_REACH, PLAYER_HEIGHT, PLAYER_SPAWN_X,
@@ -68,6 +70,8 @@ pub enum GatherEvent {
     CaveClosed,
     /// 제작대를 열었다.
     CraftingOpened,
+    /// 안테나를 주웠다 (`ANTENNA_FOUND_TEXT`, US-151). `at`은 안테나 가운데다. 동굴 안이면 동굴 좌표다. 한 판에 한 번만 온다.
+    AntennaPicked { at: Vec2 },
 }
 
 /// 바다에 쿵 하는 힘 (임시-42). 둘 다 있으면 엔더열매가 먼저 쓰인다.
@@ -130,6 +134,8 @@ pub enum Usable {
     Workbench,
     /// 집 문 (상점, 임시-22).
     HouseDoor,
+    /// 놓여 있는 안테나 (US-151). 자리는 `Game::antenna_here`.
+    Antenna,
 }
 
 impl Usable {
@@ -141,6 +147,7 @@ impl Usable {
             Usable::CaveExit => CAVE_EXIT_BUTTON_TEXT,
             Usable::Workbench => WORKBENCH_BUTTON_TEXT,
             Usable::HouseDoor => HOUSE_DOOR_BUTTON_TEXT,
+            Usable::Antenna => ANTENNA_BUTTON_TEXT,
         }
     }
 }
@@ -190,6 +197,10 @@ pub struct Game {
     practice_events: Vec<PracticeEvent>,
     /// 이번 프레임에 연습용 몬스터를 맞혔다 (튜토리얼 ②를 위해 `update`가 읽고 지운다)
     practice_hit_flag: bool,
+    /// 아직 줍지 않은 안테나 (US-151). 주우면 None이 되고 `gathering.bag.has_antenna`가 true가 된다. M1 연습 맵에는 없다.
+    antenna: Option<Antenna>,
+    /// false면 안테나가 보이지도 주워지지도 않는다. 시작 값은 `ANTENNA_IN_NORMAL_PLAY`.
+    antenna_is_on: bool,
 }
 
 impl Game {
@@ -218,6 +229,8 @@ impl Game {
             practice: None,
             practice_events: Vec::new(),
             practice_hit_flag: false,
+            antenna: world.is_long_map().then(|| Antenna::on_new_map(&world, &cave_world, seed)),
+            antenna_is_on: ANTENNA_IN_NORMAL_PLAY,
             gathering: Gathering::on_world(&world, &cave_world, seed),
             crafting: Crafting::default(),
             in_cave: false,
@@ -910,6 +923,7 @@ impl Game {
             spots.extend(self.world.house_door().map(|rect| (Usable::HouseDoor, rect)));
             spots.extend(ready(&self.gathering.trees).into_iter().map(|(i, rect)| (Usable::Tree(i), rect)));
         }
+        spots.extend(self.antenna_here().map(|rect| (Usable::Antenna, rect)));
         let body = self.player.rect();
         let dx = |rect: &Rect| shortest_dx(body.center().x, rect.center().x);
         let is_behind = |rect: &Rect| match self.player.facing {
@@ -965,6 +979,7 @@ impl Game {
                 self.shop.open();
                 self.shop_events.push(ShopEvent::Opened);
             }
+            Usable::Antenna => self.pick_antenna(),
         }
     }
 
@@ -1315,6 +1330,54 @@ impl Game {
         let forward = if self.player.facing == Facing::Left { -1.0 } else { 1.0 };
         let wanted = self.world.wrap_x(player.center().x + forward * DOKKAEBI_QA_SPAWN_DISTANCE);
         self.combat.spawn_dokkaebi(wanted, self.world.ground_y)
+    }
+
+    /// 안테나를 켠다: 놓인 자리에 보이고 주울 수 있다. 지금은 `?qa`만 부른다 (US-151).
+    #[allow(dead_code)] // 로건이 `?qa`에 이을 때까지
+    pub fn turn_on_antenna(&mut self) {
+        self.antenna_is_on = true;
+    }
+
+    /// 주인공이 지금 있는 곳(맵이나 동굴)에 놓인 안테나의 네모. 화면은 이것이 Some일 때만 그린다.
+    /// 꺼져 있거나, 이미 주웠거나, 다른 곳에 있으면 None이다.
+    pub fn antenna_here(&self) -> Option<Rect> {
+        let antenna = self.antenna.filter(|_| self.antenna_is_on)?;
+        ((antenna.place == AntennaPlace::Cave) == self.in_cave).then_some(antenna.rect)
+    }
+
+    /// 안테나가 어느 구역에 있는지 (지도 US-149가 쓴다). 꺼져 있거나 이미 주웠으면 None이다. 주웠는지는 `gathering.bag.has_antenna`.
+    #[allow(dead_code)] // 지도(US-149)가 생길 때까지
+    pub fn antenna_place(&self) -> Option<AntennaPlace> {
+        self.antenna.filter(|_| self.antenna_is_on).map(|antenna| antenna.place)
+    }
+
+    /// 안테나가 가방에 들어오고 맵에서 사라진다.
+    fn pick_antenna(&mut self) {
+        if let Some(antenna) = self.antenna.take() {
+            self.gathering.bag.has_antenna = true;
+            self.gather_events.push(GatherEvent::AntennaPicked { at: antenna.rect.center() });
+        }
+    }
+
+    /// 안테나를 켜고 플레이어 앞 땅으로 옮긴다 (`?qa` 전용). 앞이 막혔으면 뒤에, 뒤도 막혔으면 조금 더 먼 빈자리에 놓는다.
+    /// 이미 주웠거나 판이 끝났으면 아무 일 없이 false다.
+    #[allow(dead_code)] // 로건이 `?qa`에 이을 때까지
+    pub fn put_antenna_in_front_of_player(&mut self) -> bool {
+        if self.gathering.bag.has_antenna || self.is_over() {
+            return false;
+        }
+        self.turn_on_antenna();
+        let ground = self.here();
+        let x = self.player.rect().center().x;
+        let forward = if self.player.facing == Facing::Left { -1.0 } else { 1.0 };
+        let spots = (0..ANTENNA_QA_TRIES).flat_map(|step| {
+            let away = forward * (ANTENNA_QA_DISTANCE + step as f32 * ANTENNA_SIZE);
+            [x + away, x - away]
+        });
+        let on_map = |x: f32| ground.keep_on_map(x - ANTENNA_SIZE / 2.0, ANTENNA_SIZE) + ANTENNA_SIZE / 2.0;
+        let free = spots.map(on_map).find(|x| is_free_spot(ground, self.in_cave, *x));
+        self.antenna = Some(Antenna::standing_at(ground, self.in_cave, free.unwrap_or(x)));
+        true
     }
 
     /// 연습용 몬스터를 치운다 (있었으면 `Vanished`가 온다).

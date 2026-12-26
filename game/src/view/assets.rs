@@ -4,6 +4,7 @@
 //! 원화 한 장(547×428)에 세 캐릭터가 같이 있어서, 게임이 시작할 때
 //! 1) 캐릭터별 네모로 잘라 내고 2) 바깥 종이 배경을 투명하게 만든다.
 
+use super::antenna::AntennaArt;
 use super::english::{picture_files, picture_path, EnglishArt};
 use super::sky::SkyArt;
 use super::title::TitleArt;
@@ -208,6 +209,8 @@ pub struct M6Art {
     pub weapon_gun: Texture2D,
     /// `ItemPicture::ALL` 순서
     items: Vec<Texture2D>,
+    /// 안테나 (US-151)
+    pub antenna: AntennaArt,
 }
 
 impl M6Art {
@@ -226,17 +229,19 @@ impl M6Art {
         }
     }
 
-    /// M6 그림 파일 경로들 (순서: 미스, 시민 폭탄 미스, 칼, 도끼, 총, 아이템들).
+    /// M6 그림 파일 경로들 (순서: 미스, 시민 폭탄 미스, 칼, 도끼, 총, 아이템들, 안테나).
     fn paths() -> Vec<String> {
         [MISS_PATH, MISS_CITIZEN_BOMB_PATH, WEAPON_SWORD_PATH, WEAPON_AXE_PATH, WEAPON_GUN_PATH]
             .into_iter()
             .chain(ITEM_PATHS)
             .map(String::from)
+            .chain(AntennaArt::paths())
             .collect()
     }
 
     /// `paths()` 차례로 미리 받아 둔 파일 내용으로 그림을 만든다.
-    fn from_files(files: Vec<FileResult>) -> M6Art {
+    fn from_files(mut files: Vec<FileResult>) -> M6Art {
+        let antenna = AntennaArt::from_files(files.split_off(files.len() - AntennaArt::COUNT));
         // 미스·시민은 손그림이라 부드럽게, 무기는 픽셀 그림이라 또렷하게 키운다.
         let mut files = files.into_iter();
         let mut next = |filter: FilterMode| {
@@ -252,6 +257,7 @@ impl M6Art {
             weapon_axe: next(FilterMode::Nearest),
             weapon_gun: next(FilterMode::Nearest),
             items: ITEM_PATHS.iter().map(|_| next(FilterMode::Nearest)).collect(),
+            antenna,
         }
     }
 }

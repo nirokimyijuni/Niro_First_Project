@@ -1,5 +1,6 @@
 //! 화면 (로건): 그림·글자·애니메이션·입력. 게임 규칙은 `logic`에 있고, 여기서는 보여 주기만 한다.
 
+pub mod antenna;
 pub mod assets;
 pub mod audio;
 pub mod bag;

@@ -7,6 +7,7 @@ use super::hud::draw_pill;
 use super::screen::{VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::text::TextPainter;
 use crate::config::DAYS_TO_CLEAR;
+use crate::logic::antenna::AntennaPlace;
 use crate::logic::english::EnglishQuestionMaker;
 use crate::logic::math::{MathQuestionMaker, MathQuiz};
 use crate::logic::puzzle::{PuzzleKind, PuzzleQuestionMaker};
@@ -34,9 +35,12 @@ const DICE_TRIES: u32 = 2000;
 /// 오른쪽 "QA" 표: 정보판과 곡괭이 안내 상자보다 아래, 폰 버튼·조이스틱과 먼 곳 (BUG-031).
 /// 상점·문제·제작대·멈춤 창이 열려 있으면 그리지도 받지도 않는다 (창의 칸·버튼을 가리지 않게).
 pub const QA_BADGE: Rect = Rect::new(VIRTUAL_WIDTH - 104.0, 248.0, 92.0, 52.0);
-const PANEL: Rect = Rect::new(80.0, 40.0, 800.0, 460.0);
+const PANEL: Rect = Rect::new(80.0, 12.0, 800.0, 516.0);
 const CELL_W: f32 = 244.0;
 const CELL_H: f32 = 58.0;
+const CELL_GAP: f32 = 6.0;
+/// 한 줄에 칸 수
+const CELLS_IN_COLUMN: usize = 7;
 /// 새 문제 보기 단축이 쓰는 시드 (누를 때마다 하나씩 올라서 다른 문제가 나온다)
 static QUIZ_SEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
@@ -62,11 +66,15 @@ pub enum QaAction {
     QuizNormal,
     /// 플레이어 앞에 도깨비 하나를 불러낸다 (US-147). 표를 눌러서만 (숫자 키 없음).
     Dokkaebi,
+    /// 안테나가 뽑힌 자리에 나타난다 (US-151). 어느 곳인지 글로 알려 준다 (`message_after`).
+    AntennaOn,
+    /// 안테나를 플레이어 앞에 놓는다 (동굴 안에서도)
+    AntennaHere,
 }
 
 impl QaAction {
     /// 숫자 키 순서 (1~9, 0)
-    pub const ALL: [QaAction; 17] = [
+    pub const ALL: [QaAction; 19] = [
         QaAction::Coins,
         QaAction::Materials,
         QaAction::Items,
@@ -84,6 +92,8 @@ impl QaAction {
         QaAction::QuizShapes,
         QaAction::QuizNormal,
         QaAction::Dokkaebi,
+        QaAction::AntennaOn,
+        QaAction::AntennaHere,
     ];
 
     pub fn label(self) -> &'static str {
@@ -105,6 +115,8 @@ impl QaAction {
             QaAction::QuizShapes => "퀴즈: 넓이 모양",
             QaAction::QuizNormal => "퀴즈 섞기 원래대로",
             QaAction::Dokkaebi => "도깨비 불러내기",
+            QaAction::AntennaOn => "안테나 켜기",
+            QaAction::AntennaHere => "안테나 앞에 놓기",
         }
     }
 
@@ -139,10 +151,10 @@ impl QaAction {
     }
 }
 
-/// QA 창의 칸 자리 (가상 좌표): 세 줄로 여섯 칸씩
+/// QA 창의 칸 자리 (가상 좌표): 세 줄로 일곱 칸씩
 pub fn cell_rect(i: usize) -> Rect {
-    let (col, row) = ((i / 6) as f32, (i % 6) as f32);
-    Rect::new(PANEL.x + 20.0 + col * (CELL_W + 20.0), PANEL.y + 64.0 + row * (CELL_H + 8.0), CELL_W, CELL_H)
+    let (col, row) = ((i / CELLS_IN_COLUMN) as f32, (i % CELLS_IN_COLUMN) as f32);
+    Rect::new(PANEL.x + 20.0 + col * (CELL_W + 20.0), PANEL.y + 64.0 + row * (CELL_H + CELL_GAP), CELL_W, CELL_H)
 }
 
 pub fn qa_tap_at(point: Vec2) -> Option<QaAction> {
@@ -254,6 +266,10 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
         QaAction::BoxItemNext => set_next_surprise(game, Surprise::Item),
         QaAction::QuizNormal => game.math = MathQuiz::new(next_quiz_seed()),
         QaAction::Dokkaebi => return game.spawn_dokkaebi_near_player(),
+        QaAction::AntennaOn => game.turn_on_antenna(),
+        QaAction::AntennaHere => {
+            game.put_antenna_in_front_of_player();
+        }
         quiz => {
             if let Some(kind) = quiz.quiz_kind() {
                 open_puzzle(game, kind);
@@ -261,6 +277,23 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
         }
     }
     None
+}
+
+/// 단축을 한 뒤 큰 글로 알려 줄 것: 안테나가 어디 있는지 (없으면 None).
+pub fn message_after(game: &Game, action: QaAction) -> Option<&'static str> {
+    if !matches!(action, QaAction::AntennaOn | QaAction::AntennaHere) {
+        return None;
+    }
+    if game.gathering.bag.has_antenna {
+        return Some("안테나는 벌써 가방에 있어요");
+    }
+    Some(match game.antenna_place()? {
+        AntennaPlace::Beach => "안테나: 해변",
+        AntennaPlace::Volcano => "안테나: 화산",
+        AntennaPlace::Mountain => "안테나: 산",
+        AntennaPlace::NearHome => "안테나: 집 바깥",
+        AntennaPlace::Cave => "안테나: 동굴 안",
+    })
 }
 
 fn next_quiz_seed() -> u32 {
@@ -475,6 +508,31 @@ mod tests {
         assert!(QaAction::Dokkaebi.key().is_none(), "숫자 키 없이 표만");
         assert!(QaAction::ALL.contains(&QaAction::Dokkaebi) && QaAction::Dokkaebi.label().contains("도깨비"));
         assert!(apply(&mut g, QaAction::Coins).is_none(), "다른 칸은 이벤트가 없다");
+    }
+
+    #[test]
+    fn antenna_cells_turn_it_on_and_say_where_it_is() {
+        let mut said = Vec::new();
+        for seed in 1..=60 {
+            let mut g = Game::new(CharacterKind::Niro, seed);
+            assert!(g.antenna_here().is_none() && g.antenna_place().is_none(), "누르기 전에는 안 보인다");
+            assert!(apply(&mut g, QaAction::AntennaOn).is_none());
+            let words = message_after(&g, QaAction::AntennaOn).expect("어느 곳인지 글");
+            assert_eq!(words == "안테나: 동굴 안", g.antenna_here().is_none(), "동굴에 있으면 맵에는 안 보인다");
+            if !said.contains(&words) {
+                said.push(words);
+            }
+        }
+        assert_eq!(said.len(), 5, "다섯 곳의 글이 모두 다르다: {said:?}");
+
+        let mut g = game();
+        apply(&mut g, QaAction::AntennaHere);
+        assert!((g.antenna_here().unwrap().center().x - g.player.rect().center().x).abs() < 200.0);
+        assert_eq!(message_after(&g, QaAction::AntennaHere), Some("안테나: 해변"));
+        g.gathering.bag.has_antenna = true;
+        assert_eq!(message_after(&g, QaAction::AntennaHere), Some("안테나는 벌써 가방에 있어요"));
+        assert_eq!(message_after(&g, QaAction::Coins), None);
+        assert!(QaAction::AntennaOn.key().is_none() && QaAction::AntennaHere.key().is_none(), "숫자 키 없이 표만");
     }
 
     #[test]

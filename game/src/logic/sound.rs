@@ -367,6 +367,7 @@ pub fn sfx_for_gather_event(event: &GatherEvent) -> Option<Sfx> {
         GatherEvent::Mined { .. } => Some(Sfx::MineDone),
         GatherEvent::CaveEntered | GatherEvent::CaveLeft | GatherEvent::PushedOutOfCave => Some(Sfx::CaveDoor),
         GatherEvent::CraftingOpened => Some(Sfx::WindowOpen),
+        GatherEvent::AntennaPicked { .. } => Some(Sfx::ItemPickup),
         GatherEvent::CaveClosed => None,
     }
 }

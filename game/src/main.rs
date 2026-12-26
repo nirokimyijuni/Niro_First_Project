@@ -159,10 +159,13 @@ fn settings_to_save(events: &[TutorialEvent], tutorial: &Tutorial, settings: &Se
     (over && after != *settings).then_some(after)
 }
 
-/// `?qa` 단축이 불러낸 일(도깨비 나타남)을 효과로 보여 준다.
-fn qa_show(event: Option<CombatEvent>, effects: &mut Effects) {
-    if let Some(event) = event {
+/// `?qa` 단축 하나를 하고, 불러낸 일(도깨비 나타남)과 알려 줄 글(안테나 자리)을 효과로 보여 준다.
+fn qa_do(game: &mut Game, action: view::qa::QaAction, effects: &mut Effects) {
+    if let Some(event) = view::qa::apply(game, action) {
         effects.on_combat_near_boxes(event, &[]);
+    }
+    if let Some(message) = view::qa::message_after(game, action) {
+        effects.show_message(message);
     }
 }
 
@@ -535,7 +538,7 @@ async fn main() {
                     if qa.open {
                         // QA 창: 칸을 누르면 그 단축을 하고 닫는다. 밖을 누르거나 Esc를 누르면 그냥 닫는다
                         if let Some(action) = menu.tap.and_then(view::qa::qa_tap_at) {
-                            qa_show(view::qa::apply(game, action), effects);
+                            qa_do(game, action, effects);
                         }
                         if menu.tap.is_some() || menu.back {
                             qa.open = false;
@@ -659,7 +662,7 @@ async fn main() {
                             // 시험용 단축: Shift+숫자 키 1~9·0, 또는 "QA" 표를 누르면 QA 창 (?qa일 때만)
                             if ended.is_none() {
                                 if let Some(action) = qa.key_action() {
-                                    qa_show(view::qa::apply(game, action), effects);
+                                    qa_do(game, action, effects);
                                 }
                                 if qa.badge_tapped(menu.tap.or(new_finger)) {
                                     qa.open = true;
@@ -741,6 +744,7 @@ async fn main() {
                                 GatherEvent::Mined { what, .. } => gathered.on_mined(what, !game.gathering.bag.has_pickaxe && game.world.workbench().is_some()),
                                 GatherEvent::PushedOutOfCave => effects.show_message(config::CAVE_NIGHT_OUT_TEXT),
                                 GatherEvent::CaveClosed => effects.show_message(config::CAVE_CLOSED_TEXT),
+                                GatherEvent::AntennaPicked { at } => effects.on_antenna_found(at),
                                 GatherEvent::CraftingOpened => gathered.craft = view::craft::CraftView::opened(game.crafting.chosen()),
                                 GatherEvent::CaveEntered | GatherEvent::CaveLeft => {}
                             }
