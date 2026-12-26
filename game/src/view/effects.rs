@@ -4,6 +4,7 @@
 use super::assets::M6Art;
 use super::boxes::BoxView;
 use super::coin::CoinPops;
+use super::gate::GateView;
 use super::mission::MissionView;
 use super::hud::draw_pill;
 use super::items;
@@ -14,7 +15,7 @@ use super::sprites::{fit_size, flip_weapon};
 use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
 use crate::config::{
-    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, ENDER_FRUIT_EATEN_TEXT, MISS_FOUND_TEXT, POISON_RANGE,
+    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, DIAMOND_PICKAXE_GONE_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, ENDER_FRUIT_EATEN_TEXT, GATE_OPENED_TEXT, MISS_FOUND_TEXT, POISON_RANGE,
     DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
@@ -205,6 +206,8 @@ pub struct Effects {
     hurt: Option<(u32, f32)>,
     /// 무기 강화: "+n" 글자·별·칸 반짝임 (US-130, `view::upgrade`)
     pub upgrade: super::upgrade::UpgradeView,
+    /// 저승문이 나타나고 사라지는 진하기 (US-152, `view::gate`)
+    pub gate: GateView,
 }
 
 impl Effects {
@@ -262,6 +265,13 @@ impl Effects {
     pub fn on_antenna_found(&mut self, at: Vec2) {
         self.burst(BurstKind::Found, at);
         self.show_message(ANTENNA_FOUND_TEXT);
+    }
+
+    /// 저승문이 열렸다 (US-152): 문이 서서히 나타나고 별이 퍼지고 "저승문이 열렸어요!"
+    pub fn on_gate_opened(&mut self, at: Vec2) {
+        self.gate.on_opened();
+        self.burst(BurstKind::Found, at);
+        self.show_message(GATE_OPENED_TEXT);
     }
 
     pub fn on_citizen_popped(&mut self, at: Vec2) {
@@ -349,6 +359,7 @@ impl Effects {
         self.boxes.update(dt);
         self.mission.update(dt);
         self.upgrade.update(dt);
+        self.gate.update(dt);
         self.hurt = self.hurt.map(|(amount, age)| (amount, age + dt)).filter(|(_, age)| *age < HURT_SHRINK_SECONDS);
         for burst in &mut self.bursts {
             burst.age += dt;
@@ -930,6 +941,22 @@ mod tests {
         assert!(e.bursts.iter().any(|b| b.kind == BurstKind::Found && b.at == vec2(300.0, 396.0)));
         e.update(MESSAGE_SECONDS.max(BURST_SECONDS) + 0.1);
         assert!(e.bursts.is_empty() && e.message().is_none());
+    }
+
+    #[test]
+    fn gate_opens_with_stars_and_words_and_closes_quietly() {
+        let mut e = Effects::new();
+        let rect = Rect::new(400.0, 274.0, crate::config::GATE_WIDTH, crate::config::GATE_HEIGHT);
+        e.on_gate_opened(rect.center());
+        assert_eq!(e.message(), Some(GATE_OPENED_TEXT));
+        assert!(e.bursts.iter().any(|b| b.kind == BurstKind::Found && b.at == rect.center()));
+        e.update(MESSAGE_SECONDS.max(BURST_SECONDS) + 0.1);
+        assert!(e.bursts.is_empty() && e.message().is_none());
+        assert_eq!(e.gate.shown(Some(rect)), Some((rect, 1.0)), "문은 다 나타나서 그대로 있다");
+        e.gate.on_closed(rect.center());
+        e.update(0.1);
+        assert!(e.gate.shown(None).is_some_and(|(_, alpha)| alpha > 0.5 && alpha < 1.0), "서서히 사라진다");
+        assert!(e.message().is_none() && e.bursts.is_empty());
     }
 
     #[test]

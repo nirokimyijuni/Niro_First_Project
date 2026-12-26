@@ -1,6 +1,7 @@
 //! 안테나 (US-151, D123·D124): 새 게임마다 맵이나 동굴 어딘가에 하나 놓여 있고, 주우면 가방에 들어간다.
 //!
 //! - 자리는 게임 시드로 한 번 뽑고 그 게임 동안 그대로다. 먼저 구역을 고르게 뽑고, 그 안에서 자리를 뽑는다.
+//! - 동굴에서는 광석 덩이 사이 틈 하나를 고르게 뽑는다 (BUG-047).
 //! - 집 안에는 안 나온다 (아이 결정). 집 그림에 가리는 곳도 피한다.
 //! - 켜고 끄기, 줍기, 가방에 넣기는 `Game`이 맡는다.
 
@@ -54,12 +55,15 @@ impl Antenna {
         let mut random = SeededRandom::new(seed ^ ANTENNA_SEED_MIX);
         let places = AntennaPlace::ALL;
         let place = places[((random.next_unit() * places.len() as f32) as usize).min(places.len() - 1)];
-        let in_cave = place == AntennaPlace::Cave;
-        let ground = if in_cave { cave } else { world };
+        if place == AntennaPlace::Cave {
+            let gaps = cave_gaps(cave);
+            let gap = ((random.next_unit() * gaps.len() as f32) as usize).min(gaps.len() - 1);
+            return Antenna::standing_at(cave, true, gaps[gap]);
+        }
         for _ in 0..ANTENNA_SPOT_TRIES {
             let center_x = place.left() + ANTENNA_SIZE / 2.0 + random.next_unit() * (SCREEN_WIDTH - ANTENNA_SIZE);
-            if is_free_spot(ground, in_cave, center_x) {
-                return Antenna::standing_at(ground, in_cave, center_x);
+            if is_free_spot(world, false, center_x) {
+                return Antenna::standing_at(world, false, center_x);
             }
         }
         Antenna::standing_at(world, false, ANTENNA_FALLBACK_X)
@@ -77,6 +81,13 @@ pub fn is_free_spot(ground: &World, in_cave: bool, center_x: f32) -> bool {
     let room = ANTENNA_SIZE / 2.0 + ANTENNA_CLEAR_AROUND;
     let taken = if in_cave { taken_in_cave(ground) } else { taken_on_map(ground) };
     taken.iter().all(|&(left, right)| center_x + room <= left || right <= center_x - room)
+}
+
+/// 동굴에서 안테나를 놓는 자리들 (가운데 x): 광석 덩이 사이 틈마다 한가운데와, 마지막 덩이와 오른쪽 끝 사이.
+/// 출구와 첫 덩이 사이는 폰 조이스틱에 가려서 쓰지 않는다 (BUG-047).
+fn cave_gaps(cave: &World) -> Vec<f32> {
+    let next_lefts = ORE_LUMP_XS.iter().skip(1).map(|x| x - ORE_LUMP_WIDTH / 2.0).chain([cave.width]);
+    ORE_LUMP_XS.iter().zip(next_lefts).map(|(x, next_left)| (x + ORE_LUMP_WIDTH / 2.0 + next_left) / 2.0).collect()
 }
 
 /// 동굴에서 이미 다른 것이 있는 구간들 (왼쪽 x, 오른쪽 x): 출구와 광석 덩이.

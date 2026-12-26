@@ -10,6 +10,7 @@ use super::clock::{Clock, ClockEvent};
 use super::coins::{Coins, Wallet};
 use super::combat::{is_in_front_of_door, is_reached, is_reached_on_either_side, Combat, CombatEvent};
 use super::crafting::Crafting;
+use super::gate::{CantOpenGate, Gate};
 use super::gathering::{Gathering, Material, Mineable};
 use super::math::{MathQuiz, MathResult};
 use super::miss::Miss;
@@ -23,7 +24,7 @@ use super::weapon::{Weapon, WeaponEvent, Weapons};
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
     ANTENNA_BUTTON_TEXT, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
-    DOKKAEBI_COIN_DROP, DOKKAEBI_QA_SPAWN_DISTANCE,
+    DOKKAEBI_COIN_DROP, DOKKAEBI_QA_SPAWN_DISTANCE, GATE_FIRST_DAY,
     CAVE_AWAY_Y, CAVE_ENTER_BUTTON_TEXT, CAVE_ENTRANCE_X, CAVE_EXIT_BUTTON_TEXT, CAVE_NAME, CAVE_OPEN_AT_NIGHT, CRAFTING_PAUSES_GAME,
     DAYS_TO_CLEAR, MATH_ITEMS_PER_QUESTION, MINE_BUTTON_TEXT, MINE_REACH, PLAYER_HEIGHT, PLAYER_SPAWN_X,
     PLAYER_WIDTH, GUN_REACH_MAX_FROM_FRONT, SCORE_PER_COIN, SCORE_PER_LEVEL_UP, SCORE_PER_MONSTER, WORKBENCH_BUTTON_TEXT, HEALTH_POTION_HEAL,
@@ -72,6 +73,10 @@ pub enum GatherEvent {
     CraftingOpened,
     /// 안테나를 주웠다 (`ANTENNA_FOUND_TEXT`, US-151). `at`은 안테나 가운데다. 동굴 안이면 동굴 좌표다. 한 판에 한 번만 온다.
     AntennaPicked { at: Vec2 },
+    /// 저승문이 열렸다 (`GATE_OPENED_TEXT`, US-152). `at`은 문 가운데다.
+    GateOpened { at: Vec2 },
+    /// 아침이 되어 저승문이 닫혔다. `at`은 문이 있던 가운데다.
+    GateClosed { at: Vec2 },
 }
 
 /// 바다에 쿵 하는 힘 (임시-42). 둘 다 있으면 엔더열매가 먼저 쓰인다.
@@ -201,6 +206,8 @@ pub struct Game {
     antenna: Option<Antenna>,
     /// false면 안테나가 보이지도 주워지지도 않는다. 시작 값은 `ANTENNA_IN_NORMAL_PLAY`.
     antenna_is_on: bool,
+    /// 열린 저승문 (US-152). 화면과 규칙은 `gate_here`로 본다.
+    gate: Option<Gate>,
 }
 
 impl Game {
@@ -231,6 +238,7 @@ impl Game {
             practice_hit_flag: false,
             antenna: world.is_long_map().then(|| Antenna::on_new_map(&world, &cave_world, seed)),
             antenna_is_on: ANTENNA_IN_NORMAL_PLAY,
+            gate: None,
             gathering: Gathering::on_world(&world, &cave_world, seed),
             crafting: Crafting::default(),
             in_cave: false,
@@ -326,6 +334,8 @@ impl Game {
             };
             events.push(happened);
         }
+
+        self.close_gate_after_its_night();
 
         // 갑옷 시간은 게임 속 시간이다: 빨리감기 배수만큼 빨리 준다 (임시-26).
         if self.shop.wear_armor(world_dt) {
@@ -1333,7 +1343,6 @@ impl Game {
     }
 
     /// 안테나를 켠다: 놓인 자리에 보이고 주울 수 있다. 지금은 `?qa`만 부른다 (US-151).
-    #[allow(dead_code)] // 로건이 `?qa`에 이을 때까지
     pub fn turn_on_antenna(&mut self) {
         self.antenna_is_on = true;
     }
@@ -1346,7 +1355,6 @@ impl Game {
     }
 
     /// 안테나가 어느 구역에 있는지 (지도 US-149가 쓴다). 꺼져 있거나 이미 주웠으면 None이다. 주웠는지는 `gathering.bag.has_antenna`.
-    #[allow(dead_code)] // 지도(US-149)가 생길 때까지
     pub fn antenna_place(&self) -> Option<AntennaPlace> {
         self.antenna.filter(|_| self.antenna_is_on).map(|antenna| antenna.place)
     }
@@ -1361,7 +1369,6 @@ impl Game {
 
     /// 안테나를 켜고 플레이어 앞 땅으로 옮긴다 (`?qa` 전용). 앞이 막혔으면 뒤에, 뒤도 막혔으면 조금 더 먼 빈자리에 놓는다.
     /// 이미 주웠거나 판이 끝났으면 아무 일 없이 false다.
-    #[allow(dead_code)] // 로건이 `?qa`에 이을 때까지
     pub fn put_antenna_in_front_of_player(&mut self) -> bool {
         if self.gathering.bag.has_antenna || self.is_over() {
             return false;
@@ -1377,6 +1384,76 @@ impl Game {
         let on_map = |x: f32| ground.keep_on_map(x - ANTENNA_SIZE / 2.0, ANTENNA_SIZE) + ANTENNA_SIZE / 2.0;
         let free = spots.map(on_map).find(|x| is_free_spot(ground, self.in_cave, *x));
         self.antenna = Some(Antenna::standing_at(ground, self.in_cave, free.unwrap_or(x)));
+        true
+    }
+
+    /// 지금 열려 있는 저승문. 화면은 이것이 Some일 때만 그린다. 연 밤이 지나면 None이다.
+    pub fn gate_here(&self) -> Option<Gate> {
+        // `?qa`가 시계만 넘겨도 어제 문이 남지 않게 날까지 본다.
+        self.gate.filter(|gate| self.clock.is_night() && gate.night_of_day == self.clock.day_number())
+    }
+
+    /// 안테나를 쓰면 저승문이 안 열리는 이유. 열 수 있으면 None이다.
+    /// 제작대·문제 창이 열렸거나 판이 끝났을 때도 None이다: 그때는 안내 글 없이 아무 일도 없다 (`why_cant_use`와 같다).
+    pub fn why_cant_open_gate(&self) -> Option<CantOpenGate> {
+        if self.is_over() || self.crafting.is_open() || self.math.is_open() {
+            None
+        } else if !self.gathering.bag.has_antenna {
+            Some(CantOpenGate::NoAntenna)
+        } else if self.in_cave || self.shop.is_open() {
+            Some(CantOpenGate::Inside)
+        } else if !self.clock.is_night() {
+            Some(CantOpenGate::Daytime)
+        } else if self.clock.day_number() < GATE_FIRST_DAY {
+            // 날은 06:00에 바뀌어서 자정이 지난 새벽도 같은 날의 밤이다.
+            Some(CantOpenGate::FirstNight)
+        } else if self.gate_here().is_some() {
+            Some(CantOpenGate::AlreadyOpen)
+        } else {
+            None
+        }
+    }
+
+    /// 가방에서 안테나를 쓴다: 바로 옆에 저승문이 열린다. 안테나는 가방에 남는다. 안 열렸으면 false다.
+    pub fn use_antenna(&mut self) -> bool {
+        // 이 셋이면 이유 없이 아무 일도 없다 (`why_cant_open_gate`가 None을 준다).
+        if self.is_over() || self.crafting.is_open() || self.math.is_open() || self.why_cant_open_gate().is_some() {
+            return false;
+        }
+        let gate = Gate::beside_player(&self.world, self.player.rect(), self.clock.day_number());
+        self.gate = Some(gate);
+        self.gather_events.push(GatherEvent::GateOpened { at: gate.rect.center() });
+        true
+    }
+
+    /// 연 밤이 지났으면 저승문을 치운다.
+    fn close_gate_after_its_night(&mut self) {
+        if self.gate_here().is_some() {
+            return;
+        }
+        if let Some(gate) = self.gate.take() {
+            self.gather_events.push(GatherEvent::GateClosed { at: gate.rect.center() });
+        }
+    }
+
+    /// 안테나를 가지고 저승문을 열 수 있는 가장 가까운 밤으로 간다 (`?qa` 전용). 이미 그런 밤이면 시계는 그대로다.
+    /// 다른 `?qa` 시간 단축처럼 시계만 넘긴다: 그 사이의 퀴즈와 미션은 오지 않는다. 판이 끝났으면 아무 일 없이 false다.
+    pub fn go_to_gate_night_with_antenna(&mut self) -> bool {
+        if self.is_over() {
+            return false;
+        }
+        if self.in_cave {
+            self.leave_cave();
+        }
+        self.antenna = None;
+        self.gathering.bag.has_antenna = true;
+        // 하루는 낮과 밤 두 구간이라 1일째 아침부터 세어도 이만큼이면 된다.
+        for _ in 0..GATE_FIRST_DAY * 2 {
+            if self.clock.is_night() && self.clock.day_number() >= GATE_FIRST_DAY {
+                break;
+            }
+            self.clock.update(self.clock.seconds_left_in_phase() + PHYSICS_STEP_SECONDS);
+        }
         true
     }
 

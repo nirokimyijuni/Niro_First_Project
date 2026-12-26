@@ -10,6 +10,7 @@ pub mod craft;
 pub mod effects;
 pub mod english;
 pub mod gameover;
+pub mod gate;
 pub mod gather;
 pub mod help;
 pub mod hud;

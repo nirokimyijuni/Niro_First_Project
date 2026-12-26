@@ -830,6 +830,27 @@ pub const ANTENNA_QA_TRIES: usize = 20;
 pub const ANTENNA_BUTTON_TEXT: &str = "줍기";
 pub const ANTENNA_FOUND_TEXT: &str = "안테나를 찾았어요!";
 
+// ---- M13 저승문 (US-152, D121~D125) ----
+
+/// 며칠째 밤부터 저승문을 열 수 있는지 (아이 답: 1일째는 안 되고 2일째부터). 밤은 18:00부터 다음 06:00까지가 한 날이다.
+pub const GATE_FIRST_DAY: u32 = 2;
+/// 저승문 크기 (픽셀, 그림에서 투명한 가장자리를 뺀 크기). 그림(128×128)을 1.375배로 그리면
+/// 하얀 입구가 약 52×64라서 캐릭터 몸(48×64)이 쏙 들어간다.
+pub const GATE_WIDTH: f32 = 150.0;
+pub const GATE_HEIGHT: f32 = 146.0;
+/// 안테나를 쓴 자리에서 문 가운데까지의 거리 (픽셀). 열리자마자 몸에 닿지 않는다.
+pub const GATE_DISTANCE: f32 = 100.0;
+/// 바로 옆이 막혔으면 이만큼씩 더 멀리, 오른쪽과 왼쪽을 이만큼 번 찾아본다. 가장 먼 자리도 화면 안에 다 보인다.
+pub const GATE_SEARCH_STEP: f32 = 20.0;
+pub const GATE_SEARCH_TRIES: usize = 16;
+/// 열렸을 때 글과 열 수 없을 때 글
+pub const GATE_OPENED_TEXT: &str = "저승문이 열렸어요!";
+pub const GATE_NO_ANTENNA_TEXT: &str = "안테나를 먼저 찾아요";
+pub const GATE_INSIDE_TEXT: &str = "밖에서 써요";
+pub const GATE_DAYTIME_TEXT: &str = "밤에 써요";
+pub const GATE_FIRST_NIGHT_TEXT: &str = "아직은 안 돼요. 내일 밤에 가요";
+pub const GATE_ALREADY_OPEN_TEXT: &str = "저승문이 벌써 열려 있어요";
+
 // ---- M8 상점 (stories/backlog.md M8 맨 위 표, docs/02-plan.md D65·D71. 임시-N은 아이·부모가 언제든 바꿀 수 있다) ----
 
 /// 임시-22 집 문 가운데 x (집 그림 가운데). 크기는 집 그림의 문과 같다.

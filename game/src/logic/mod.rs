@@ -12,6 +12,7 @@ pub mod crafting;
 pub mod dokkaebi;
 pub mod english;
 pub mod game;
+pub mod gate;
 pub mod gathering;
 pub mod help;
 pub mod math;

@@ -18,7 +18,7 @@ use super::text::TextPainter;
 use super::touch::draw_star;
 use super::upgrade::{self, UpgradeView};
 use crate::config::{
-    ANTENNA_FOUND_TEXT, BAG_FLASH_SECONDS, BAG_NAME_TEXT, DIAMOND_PICKAXE_HOW_TEXT, DIAMOND_PICKAXE_HOW_TOUCH_TEXT, KEY_HINT_SECONDS, PICKAXE_HOW_TEXT, PICKAXE_HOW_TOUCH_TEXT,
+    BAG_FLASH_SECONDS, BAG_NAME_TEXT, DIAMOND_PICKAXE_HOW_TEXT, DIAMOND_PICKAXE_HOW_TOUCH_TEXT, KEY_HINT_SECONDS, PICKAXE_HOW_TEXT, PICKAXE_HOW_TOUCH_TEXT,
 };
 use crate::logic::game::Game;
 use crate::logic::gathering::Material;
@@ -69,8 +69,12 @@ const KEY_SIZE: f32 = 20.0;
 const ICON: f32 = 50.0;
 const RECIPE_BASELINE: f32 = 396.0;
 const RECIPE_SIZE: f32 = 26.0;
-const MESSAGE_BASELINE: f32 = 432.0;
+const MESSAGE_BASELINE: f32 = 431.0;
 const MESSAGE_SIZE: f32 = 32.0;
+/// 글 뒤의 어두운 판: 크림색 창 위에서도 글이 또렷하다 (US-152). 제작법 줄과 키 안내 띠 사이에 들어간다.
+const MESSAGE_BAND_TOP: f32 = 403.0;
+const MESSAGE_BAND_HEIGHT: f32 = 34.0;
+const MESSAGE_BAND_PAD: f32 = 24.0;
 const MESSAGE_COLOR: Color = Color::new(1.0, 0.62, 0.22, 1.0);
 /// 키 안내: 판 아래 어두운 띠 위에 흰 글씨, 두 칸 × 세 줄 (BUG-033: 크림색 위 흰 글씨는 안 읽혔다)
 const GUIDE_BAND: Rect = Rect::new(PANEL.x + 12.0, 438.0, PANEL.w - 24.0, 84.0);
@@ -270,7 +274,7 @@ impl BagView {
     }
 
     /// 누른 칸을 logic에 넘긴다. 돌려주는 값: 창이 닫혔으면 true.
-    /// 무기는 손에 들고 닫는다. 쓰는 것은 쓰이면 닫고, 쓸 수 없으면 창 그대로 logic이 알려 준 까닭을 창 안에 보인다.
+    /// 무기는 손에 들고 닫는다. 쓰는 것과 안테나(저승문 열기, US-152)는 쓰이면 닫고, 쓸 수 없으면 창 그대로 logic이 알려 준 까닭을 창 안에 보인다.
     /// 곡괭이 칸(손에 드는 무기가 아니다)은 창 그대로 쓰는 법을 보인다 (D97). 없는 무기·곡괭이·재료는 아무 일 없다.
     pub fn apply(&mut self, game: &mut Game, tap: BagTap, touch_mode: bool) -> bool {
         // 다른 칸을 누르면 지난 글은 지운다
@@ -305,8 +309,12 @@ impl BagView {
                 false
             }
             BagTap::Slot(BagSlot::Antenna) => {
-                self.message = Some(ANTENNA_FOUND_TEXT);
-                false
+                self.message = game.why_cant_open_gate().map(|why| why.text());
+                if self.message.is_some() || !game.use_antenna() {
+                    return false;
+                }
+                self.close();
+                true
             }
             BagTap::Slot(BagSlot::Material(_)) => false,
         }
@@ -358,6 +366,13 @@ pub fn draw_short_hint(text: &TextPainter, view: &BagView) {
     }
 }
 
+const ANTENNA_USE_TEXT: &str = "쓰기";
+
+/// 안테나 칸 아래의 "쓰기" 띠.
+fn antenna_use_tag(cell: Rect) -> Rect {
+    Rect::new(cell.x + 3.0, cell.bottom() - 31.0, cell.w - 6.0, 28.0)
+}
+
 /// 칸 하나의 그림.
 fn draw_slot_icon(art: &M6Art, slot: BagSlot, c: Vec2) {
     match slot {
@@ -371,7 +386,7 @@ fn draw_slot_icon(art: &M6Art, slot: BagSlot, c: Vec2) {
         BagSlot::DiamondPickaxe => draw_item_picture(art, ItemPicture::DiamondPickaxe, c, ICON * 1.05),
         BagSlot::Pocket(p) => draw_pocket(p, art, c, ICON * 0.9),
         BagSlot::Material(m) => draw_material_icon(m, c, ICON * 0.8),
-        BagSlot::Antenna => draw_antenna_icon(&art.antenna, c, CELL * 0.86, get_time() as f32),
+        BagSlot::Antenna => draw_antenna_icon(&art.antenna, c - vec2(0.0, 10.0), CELL * 0.72, get_time() as f32),
     }
 }
 
@@ -443,6 +458,12 @@ pub fn draw_bag_window(text: &TextPainter, game: &Game, art: &M6Art, view: &BagV
         if *slot == BagSlot::Weapon(held) {
             draw_rectangle_lines(cell.x - 3.0, cell.y - 3.0, cell.w + 6.0, cell.h + 6.0, 5.0, HELD_RING);
         }
+        if *slot == BagSlot::Antenna {
+            // 안테나는 키가 없어서 PC와 폰 모두 "쓰기"를 단다 (누르면 쓰는 칸)
+            let tag = antenna_use_tag(cell);
+            draw_rectangle(tag.x, tag.y, tag.w, tag.h, KEY_FILL);
+            text.centered(ANTENNA_USE_TEXT, tag.center().x, tag.center().y + COUNT_SIZE * 0.36, COUNT_SIZE, WHITE);
+        }
         if let (BagSlot::Pocket(p), false) = (slot, touch_mode) {
             // 쓰는 것 칸 옆 PC 키 글자 (1, 2, R, 3)
             let key = vec2(cell.x + 12.0, cell.y + 12.0);
@@ -456,7 +477,9 @@ pub fn draw_bag_window(text: &TextPainter, game: &Game, art: &M6Art, view: &BagV
     }
     if let Some(message) = view.message() {
         // 글이 판보다 길면 조금 줄인다 (곡괭이 쓰는 법은 길다)
-        let size = (MESSAGE_SIZE * (PANEL.w - 40.0) / text.width(message, MESSAGE_SIZE).max(1.0)).min(MESSAGE_SIZE);
+        let size = (MESSAGE_SIZE * (PANEL.w - 40.0 - MESSAGE_BAND_PAD * 2.0) / text.width(message, MESSAGE_SIZE).max(1.0)).min(MESSAGE_SIZE);
+        let w = text.width(message, size) + MESSAGE_BAND_PAD * 2.0;
+        draw_pill(PANEL.center().x - w / 2.0, MESSAGE_BAND_TOP, w, MESSAGE_BAND_HEIGHT, GUIDE_BAND_FILL);
         text.centered(message, PANEL.center().x, MESSAGE_BASELINE, size, MESSAGE_COLOR);
     }
     if !touch_mode {
@@ -476,6 +499,7 @@ mod tests {
     use super::*;
     use crate::logic::character::CharacterKind;
     use crate::config::{ENDER_FRUIT_ALREADY_EATEN_TEXT, USE_HEALTH_FULL_TEXT, USE_NONE_LEFT_TEXT, USE_NO_MONSTER_ON_SCREEN_TEXT};
+    use crate::logic::gate::CantOpenGate;
     use crate::logic::shop::{Potion, ShopItem};
     use crate::logic::world::World;
     use crate::view::touch::{button_touches_rect, play_buttons_with_mine, BACK_BUTTON};
@@ -519,6 +543,7 @@ mod tests {
         // 칸 아래 글 줄들은 마지막 칸 줄 아래, 판 안
         let last = ROW_TOPS[2] + CELL;
         assert!(RECIPE_BASELINE - RECIPE_SIZE > last && MESSAGE_BASELINE - MESSAGE_SIZE > RECIPE_BASELINE);
+        const { assert!(MESSAGE_BAND_TOP > RECIPE_BASELINE + 6.0 && MESSAGE_BAND_TOP + MESSAGE_BAND_HEIGHT < GUIDE_BAND.y) };
         assert!(GUIDE_BAND.y > MESSAGE_BASELINE + 4.0 && GUIDE_BAND.bottom() < PANEL.bottom() - 4.0, "키 안내 띠는 글 아래, 판 안");
         assert!(GUIDE_BASELINES[0] - GUIDE_SIZE >= GUIDE_BAND.y && GUIDE_BASELINES[2] + 6.0 <= GUIDE_BAND.bottom(), "키 안내 글은 띠 안");
         assert!(ROW_TOPS[0] > CLOSE.bottom(), "닫기와 첫 줄이 안 겹친다");
@@ -634,10 +659,44 @@ mod tests {
             assert!(!slot_rect(r, c).overlaps(&cell), "{slot:?} 칸과 겹친다");
         }
         assert!(PANEL.contains(cell.point()) && PANEL.contains(vec2(cell.right(), cell.bottom())));
+        // 옛 "안테나를 찾았어요!" 글은 저승문(US-152)이 생겨서 쓰기로 바뀌었다: 낮이면 까닭을 보인다
         assert!(!v.apply(&mut g, tap, false) && v.open, "창은 그대로");
-        assert_eq!(v.message(), Some(ANTENNA_FOUND_TEXT));
+        assert_eq!(v.message(), Some(CantOpenGate::Daytime.text()));
         v.watch(all_counts(&g));
         assert!(v.flash() > 0.0, "주우면 장난감 상자가 반짝인다");
+    }
+
+    #[test]
+    fn antenna_cell_opens_the_gate_and_closes_or_says_why_not() {
+        let mut g = Game::new(CharacterKind::Niro, 7);
+        let tap = BagTap::Slot(BagSlot::Antenna);
+        let mut v = BagView::new();
+        v.open_bag();
+        g.gathering.bag.has_antenna = true;
+        let refused = |g: &mut Game, v: &mut BagView, why: CantOpenGate| {
+            assert!(!v.apply(g, tap, true) && v.open, "{why:?}: 창 그대로");
+            assert_eq!(v.message(), Some(why.text()));
+        };
+        refused(&mut g, &mut v, CantOpenGate::Daytime);
+        g.in_cave = true;
+        refused(&mut g, &mut v, CantOpenGate::Inside);
+        g.in_cave = false;
+        g.clock.update(g.clock.seconds_left_in_phase() + 0.01);
+        refused(&mut g, &mut v, CantOpenGate::FirstNight);
+        assert!(g.gate_here().is_none());
+        assert!(g.go_to_gate_night_with_antenna());
+        assert!(v.apply(&mut g, tap, true) && !v.open, "열리면 가방이 닫힌다");
+        assert!(g.gate_here().is_some() && g.gathering.bag.has_antenna, "안테나는 남는다");
+        v.open_bag();
+        refused(&mut g, &mut v, CantOpenGate::AlreadyOpen);
+    }
+
+    #[test]
+    fn antenna_use_tag_is_inside_the_cell_and_readable() {
+        let cell = slot_rect(ANTENNA_CELL.0, ANTENNA_CELL.1);
+        let tag = antenna_use_tag(cell);
+        assert!(tag.x >= cell.x && tag.right() <= cell.right() && tag.y > cell.center().y && tag.bottom() <= cell.bottom());
+        assert!(COUNT_SIZE * 2.0 <= tag.w && COUNT_SIZE * scale(740.0, 360.0) >= 16.0);
     }
 
     #[test]
@@ -663,8 +722,9 @@ mod tests {
     fn long_messages_fit_inside_the_window() {
         // 그릴 때 판 폭에 맞춰 줄이지만, 너무 작아지지 않게: 줄인 크기도 740x360 폰에서 16픽셀 넘게
         let est = |s: &str| s.chars().map(|c| if c.is_ascii() { 0.5 } else { 1.0 }).sum::<f32>() * MESSAGE_SIZE;
-        for m in [PICKAXE_HOW_TEXT, PICKAXE_HOW_TOUCH_TEXT, DIAMOND_PICKAXE_HOW_TEXT, DIAMOND_PICKAXE_HOW_TOUCH_TEXT] {
-            let size = (MESSAGE_SIZE * (PANEL.w - 40.0) / est(m)).min(MESSAGE_SIZE);
+        let gate = CantOpenGate::ALL.map(CantOpenGate::text);
+        for m in [PICKAXE_HOW_TEXT, PICKAXE_HOW_TOUCH_TEXT, DIAMOND_PICKAXE_HOW_TEXT, DIAMOND_PICKAXE_HOW_TOUCH_TEXT].into_iter().chain(gate) {
+            let size = (MESSAGE_SIZE * (PANEL.w - 40.0 - MESSAGE_BAND_PAD * 2.0) / est(m)).min(MESSAGE_SIZE);
             assert!(size * scale(740.0, 360.0) >= 16.0, "{m}: {size}");
         }
     }

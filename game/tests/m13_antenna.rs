@@ -76,7 +76,9 @@ fn antenna_never_touches_or_hides_behind_other_things() {
     for seed in 0..MANY_SEEDS {
         let (world, cave) = (World::long_map(seed), World::cave());
         let antenna = Antenna::on_new_map(&world, &cave, seed);
-        let around = Rect::new(antenna.rect.x - ANTENNA_CLEAR_AROUND, GROUND_Y - PLAYER_HEIGHT, ANTENNA_SIZE + ANTENNA_CLEAR_AROUND * 2.0, PLAYER_HEIGHT + 1.0);
+        // 동굴은 광석 덩이 사이 좁은 틈에도 놓는다 (BUG-047, 부모님: "상관없어"). 겹치지만 않으면 된다.
+        let clear = if antenna.place == AntennaPlace::Cave { 0.0 } else { ANTENNA_CLEAR_AROUND };
+        let around = Rect::new(antenna.rect.x - clear, GROUND_Y - PLAYER_HEIGHT, ANTENNA_SIZE + clear * 2.0, PLAYER_HEIGHT + 1.0);
         let mut things = Vec::new();
         if antenna.place == AntennaPlace::Cave {
             things.push(cave.cave_exit());
@@ -92,6 +94,63 @@ fn antenna_never_touches_or_hides_behind_other_things() {
         }
         assert_eq!(antenna.rect.y + antenna.rect.h, GROUND_Y, "땅 위에 있다");
     }
+}
+
+/// BUG-047: 동굴 안테나는 여러 틈에 고르게 나오고, 폰 조이스틱(가운데 150, 반지름 85)에 가리지 않는다.
+#[test]
+fn cave_antenna_uses_every_gap_evenly_and_is_not_behind_the_joystick() {
+    const JOYSTICK_RIGHT: f32 = 150.0 + 85.0;
+    let mut spots: Vec<(i32, u32)> = Vec::new();
+    let mut total = 0;
+    for seed in 0..MANY_SEEDS {
+        let antenna = antenna_of(seed);
+        if antenna.place != AntennaPlace::Cave {
+            continue;
+        }
+        assert!(antenna.rect.x >= JOYSTICK_RIGHT, "시드 {seed}: 조이스틱 뒤 {:?}", antenna.rect);
+        total += 1;
+        let x = antenna.rect.center().x as i32;
+        match spots.iter_mut().find(|(spot, _)| *spot == x) {
+            Some((_, count)) => *count += 1,
+            None => spots.push((x, 1)),
+        }
+    }
+    spots.sort();
+    println!("동굴 자리 (가운데 x, 번): {spots:?}, 모두 {total}");
+    assert_eq!(spots.len(), ORE_LUMP_XS.len(), "덩이 사이 틈마다와 오른쪽 끝");
+    let fair = total / spots.len() as u32;
+    assert!(spots.iter().all(|(_, n)| (fair * 7 / 10..=fair * 13 / 10).contains(n)), "{spots:?}");
+}
+
+/// 광석 옆 안테나: 안테나 앞에서는 줍고, 양옆 덩이 앞에서는 (안테나가 있어도) 캔다.
+#[test]
+fn antenna_beside_ore_can_be_picked_and_the_ore_can_be_mined() {
+    let mut tried = Vec::new();
+    for seed in (0..300).filter(|seed| antenna_of(*seed).place == AntennaPlace::Cave) {
+        let mut g = new_game(seed);
+        g.turn_on_antenna();
+        let antenna = go_to_antenna(&mut g, seed);
+        let x = antenna.rect.center().x;
+        if tried.contains(&(x as i32)) {
+            continue;
+        }
+        tried.push(x as i32);
+        for (index, lump_x) in ORE_LUMP_XS.iter().enumerate().filter(|(_, lump_x)| (**lump_x - x).abs() < 100.0) {
+            g.player.pos.x = lump_x - PLAYER_WIDTH / 2.0;
+            assert_eq!(g.usable_in_reach(), Some(Usable::OreLump(index)), "안테나 {x} 덩이 {lump_x}");
+            g.mine_held = true;
+            for _ in 0..(MINE_SECONDS_BARE_HAND / FRAME) as usize + 5 {
+                g.update(&PlayerInput::default(), FRAME);
+            }
+            g.mine_held = false;
+            g.update(&PlayerInput::default(), FRAME);
+            assert!(g.take_gather_events().iter().any(|e| matches!(e, GatherEvent::Mined { .. })), "안테나 {x} 덩이 {lump_x}");
+        }
+        go_to_antenna(&mut g, seed);
+        tap(&mut g);
+        assert!(g.gathering.bag.has_antenna, "안테나 {x}");
+    }
+    assert_eq!(tried.len(), ORE_LUMP_XS.len(), "{tried:?}");
 }
 
 #[test]
@@ -139,6 +198,20 @@ fn antenna_is_picked_in_every_place_on_day_one() {
         tap(&mut g);
         assert!(!g.take_gather_events().iter().any(|e| matches!(e, GatherEvent::AntennaPicked { .. })), "두 번 줍지 않는다");
         assert!(g.gathering.bag.has_antenna);
+    }
+}
+
+#[test]
+fn antenna_outside_is_picked_at_night_too() {
+    for place in AntennaPlace::ALL.into_iter().filter(|place| *place != AntennaPlace::Cave) {
+        let seed = seed_with(place);
+        let mut g = new_game(seed);
+        g.turn_on_antenna();
+        g.clock.update(DAY_SECONDS + 1.0);
+        assert!(g.clock.is_night());
+        go_to_antenna(&mut g, seed);
+        tap(&mut g);
+        assert!(g.gathering.bag.has_antenna, "{place:?}");
     }
 }
 

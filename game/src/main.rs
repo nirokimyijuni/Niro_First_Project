@@ -745,6 +745,8 @@ async fn main() {
                                 GatherEvent::PushedOutOfCave => effects.show_message(config::CAVE_NIGHT_OUT_TEXT),
                                 GatherEvent::CaveClosed => effects.show_message(config::CAVE_CLOSED_TEXT),
                                 GatherEvent::AntennaPicked { at } => effects.on_antenna_found(at),
+                                GatherEvent::GateOpened { at } => effects.on_gate_opened(at),
+                                GatherEvent::GateClosed { at } => effects.gate.on_closed(at),
                                 GatherEvent::CraftingOpened => gathered.craft = view::craft::CraftView::opened(game.crafting.chosen()),
                                 GatherEvent::CaveEntered | GatherEvent::CaveLeft => {}
                             }

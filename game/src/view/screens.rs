@@ -9,6 +9,7 @@ use super::boxes;
 use super::coin::draw_coins;
 use super::effects::{draw_bubble, Effects};
 use super::gameover::{draw_end_panel, draw_fallen_player, EndScreen};
+use super::gate::draw_gate;
 use super::gather::{self, GatherView};
 use super::bag::{self, BagView};
 use super::hud;
@@ -543,6 +544,10 @@ pub fn draw_play(
             let r = nearest_copy(b, view_x);
             draw_wood_box(r, d);
             boxes::draw_cracks(r, game.boxes.cracks_at(b), d);
+        }
+        // 저승문 (US-152): 맵 그림 앞, 코인·시민·몬스터·주인공 뒤
+        if let Some((gate, alpha)) = effects.gate.shown(game.gate_here().map(|g| g.rect)) {
+            draw_gate(&assets.m6.gate, nearest_copy(gate, view_x), alpha);
         }
         draw_coins(&game.coins, d, time(), view_x);
     } else {

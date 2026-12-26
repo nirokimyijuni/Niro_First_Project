@@ -70,11 +70,13 @@ pub enum QaAction {
     AntennaOn,
     /// 안테나를 플레이어 앞에 놓는다 (동굴 안에서도)
     AntennaHere,
+    /// 안테나를 가지고 저승문을 열 수 있는 밤으로 간다 (US-152)
+    GateNight,
 }
 
 impl QaAction {
     /// 숫자 키 순서 (1~9, 0)
-    pub const ALL: [QaAction; 19] = [
+    pub const ALL: [QaAction; 20] = [
         QaAction::Coins,
         QaAction::Materials,
         QaAction::Items,
@@ -94,6 +96,7 @@ impl QaAction {
         QaAction::Dokkaebi,
         QaAction::AntennaOn,
         QaAction::AntennaHere,
+        QaAction::GateNight,
     ];
 
     pub fn label(self) -> &'static str {
@@ -117,6 +120,7 @@ impl QaAction {
             QaAction::Dokkaebi => "도깨비 불러내기",
             QaAction::AntennaOn => "안테나 켜기",
             QaAction::AntennaHere => "안테나 앞에 놓기",
+            QaAction::GateNight => "저승문 밤으로",
         }
     }
 
@@ -269,6 +273,9 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
         QaAction::AntennaOn => game.turn_on_antenna(),
         QaAction::AntennaHere => {
             game.put_antenna_in_front_of_player();
+        }
+        QaAction::GateNight => {
+            game.go_to_gate_night_with_antenna();
         }
         quiz => {
             if let Some(kind) = quiz.quiz_kind() {
@@ -533,6 +540,17 @@ mod tests {
         assert_eq!(message_after(&g, QaAction::AntennaHere), Some("안테나는 벌써 가방에 있어요"));
         assert_eq!(message_after(&g, QaAction::Coins), None);
         assert!(QaAction::AntennaOn.key().is_none() && QaAction::AntennaHere.key().is_none(), "숫자 키 없이 표만");
+    }
+
+    #[test]
+    fn gate_night_cell_makes_the_gate_ready_to_open() {
+        let mut g = game();
+        assert!(g.why_cant_open_gate().is_some());
+        assert!(apply(&mut g, QaAction::GateNight).is_none());
+        assert!(g.clock.is_night() && g.gathering.bag.has_antenna);
+        assert_eq!(g.why_cant_open_gate(), None);
+        assert!(g.gate_here().is_none(), "문은 가방에서 안테나를 써야 열린다");
+        assert!(QaAction::GateNight.key().is_none(), "숫자 키 없이 표만");
     }
 
     #[test]
