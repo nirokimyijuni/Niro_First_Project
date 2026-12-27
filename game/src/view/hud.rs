@@ -540,9 +540,9 @@ mod tests {
         assert!(hat_time(&g).is_none() && hat_bottom(&g).is_none());
         g.put_hats_in_bag();
         assert!(g.wear_hat());
-        assert_eq!(hat_time(&g), Some(("5분".to_string(), false)));
+        assert_eq!(hat_time(&g), Some(("30초".to_string(), false)));
         g.update(&crate::logic::player::PlayerInput::default(), 1.0);
-        assert_eq!(hat_time(&g), Some(("4분 59초".to_string(), false)));
+        assert_eq!(hat_time(&g), Some(("29초".to_string(), false)));
         // 가방·QA 표·폰 버튼과 안 겹친다
         let pill = Rect::new(660.0, HAT_ROW_Y, RIGHT_COLUMN_RIGHT - 660.0, RIGHT_ROW_H);
         assert!(!pill.overlaps(&bag_button_rect(true)) && !pill.overlaps(&crate::view::qa::QA_BADGE) && !pill.overlaps(&BACK_BUTTON));

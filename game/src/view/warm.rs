@@ -23,6 +23,7 @@ fn words() -> Vec<(&'static str, f32)> {
     let mut words: Vec<(&str, f32)> = [
         ANTENNA_FOUND_TEXT,
         ANTENNA_HOW_TEXT,
+        ANTENNA_NEW_TEXT,
         GATE_OPENED_TEXT,
         GATE_DAYTIME_TEXT,
         GATE_FIRST_NIGHT_TEXT,
@@ -57,7 +58,8 @@ fn words() -> Vec<(&'static str, f32)> {
     }
     // 초대장과 지도 창 (US-148·149)
     words.extend(LETTER_LINES.map(|line| (line, postbox::LINE_SIZE)));
-    words.extend(MAP_ANTENNA_TEXTS.into_iter().chain([ANTENNA_FOUND_TEXT]).map(|line| (line, map::WORDS_SIZE)));
+    words.extend(MAP_ANTENNA_TEXTS.into_iter().chain([ANTENNA_FOUND_TEXT, MAP_ANTENNA_ALL_USED_TEXT]).map(|line| (line, map::WORDS_SIZE)));
+    words.push((MAP_ANTENNA_TOMORROW_TEXT, map::LONG_WORDS_SIZE));
     words.extend(PLACE_NAMES.map(|name| (name, NAME)));
     words.extend([(postbox::TO_MAP_TEXT, postbox::BUTTON_SIZE), ("닫기", postbox::BUTTON_SIZE), (map::TITLE_TEXT, TITLE)]);
     words.extend([(LETTER_FROM_TEXT, NAME), (MAP_IN_MONSTER_WORLD_TEXT, NAME), (map::ME_TEXT, NAME), (map::RING_TEXT, map::RING_SIZE), (map::TITLE_TEXT, SMALL), (POSTBOX_BUTTON_TEXT, BUBBLE)]);

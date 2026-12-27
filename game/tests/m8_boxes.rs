@@ -363,7 +363,7 @@ fn breaking_boxes_adds_no_score_and_no_quiz_item() {
         for _ in 0..3 {
             swing(&mut g);
         }
-        // 나온 몬스터는 세고 치운다 (닿아서 쓰러지면 보통 몬스터처럼 점수가 되니까).
+        // 나온 몬스터는 세고 치운다 (도끼에 맞아 쓰러지면 보통 몬스터처럼 점수가 되니까).
         total_monsters += g.combat.zombies.list.len() + g.combat.skeletons.list.len();
         g.combat.zombies.list.clear();
         g.combat.skeletons.list.clear();

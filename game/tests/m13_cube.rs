@@ -15,7 +15,7 @@ use logic::gathering::Material;
 use logic::mission::MissionKind;
 use logic::monster::SeededRandom;
 use logic::monster_world::MonsterWorldEvent;
-use logic::player::PlayerInput;
+use logic::player::{Facing, PlayerInput};
 use logic::boxes::SurpriseItem;
 use logic::shop::{Armor, CantBuy, CantUse, ShopItem};
 use logic::world::shortest_dx;
@@ -378,7 +378,7 @@ fn catch_with_three_cubes(seed: u32, wait: f32) -> (Vec<u32>, Game) {
     (caught, g)
 }
 
-/// 도깨비는 60픽셀씩 떨어져 서서 한쪽으로는 12마리까지만 들어간다. 그래서 큐브마다 `WAIT`초 모은 뒤 쓴다.
+/// 도깨비는 20픽셀씩 어긋나 겹쳐 서서 (D142) 큐브 거리 안에 많이 들어오지만, 먼 데서 걸어오는 데 시간이 걸린다. 그래서 큐브마다 `WAIT`초 모은 뒤 쓴다.
 /// 땅이 5,760에서 9,600으로 넓어져서 (US-154) 전의 30초로는 모자란다.
 #[test]
 fn three_cubes_catch_all_sixty_when_used_in_the_middle_of_the_crowd() {
@@ -838,5 +838,31 @@ fn measure_three_cubes_after_waiting_on_one_spot() {
         for seed in 0..4 {
             println!("{wait}초씩, 시드 {seed}: {:?}", catch_with_three_cubes(seed, wait).0);
         }
+    }
+}
+
+/// 가만히 서서 도깨비가 모이는 동안 방망이(도끼) 한 번과 큐브 하나가 몇 마리에 닿는지 (D142).
+#[test]
+#[ignore = "숫자를 재는 시험. 필요할 때만 --ignored --nocapture"]
+fn measure_how_many_one_swing_and_one_cube_reach() {
+    let mut g = Game::new(CharacterKind::Niro, 1);
+    g.missions.turn_off_all();
+    assert!(g.go_to_monster_world());
+    for second in 1..=100 {
+        for _ in 0..60 {
+            g.combat.health.stay_safe_for(1.0);
+            g.update(&PlayerInput::default(), FRAME);
+        }
+        if ![5, 10, 20, 30, 45, 60, 80, 100].contains(&second) || !g.is_in_monster_world() {
+            continue;
+        }
+        let body = g.player.rect();
+        let reached = |facing, range| g.combat.dokkaebis.list.iter().filter(|d| logic::combat::is_reached(body, facing, range, d.rect())).count();
+        let near = g.combat.dokkaebis.list.iter().filter(|d| d.rect().center().distance(body.center()) <= CUBE_CATCH_RANGE).count();
+        println!(
+            "{second}초: 맨손 {}/{}, 도끼 {}/{} (왼쪽/오른쪽), 큐브 거리 안 {near} (잡는 것은 {})",
+            reached(Facing::Left, PLAYER_ATTACK_RANGE), reached(Facing::Right, PLAYER_ATTACK_RANGE),
+            reached(Facing::Left, AXE_RANGE), reached(Facing::Right, AXE_RANGE), near.min(CUBE_CATCH_MOST),
+        );
     }
 }

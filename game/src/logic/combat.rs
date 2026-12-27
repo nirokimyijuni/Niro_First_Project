@@ -13,7 +13,7 @@ use crate::config::{
     BOX_MONSTER_WAIT_SECONDS, CITIZEN_BLAST_DAMAGE, CITIZEN_BLAST_RANGE, EXPERIENCE_PER_DEFEAT, EXPERIENCE_PER_LEVEL, FORGET_DISTANCE,
     HOUSE_DOOR_REACH, MONSTERS_PER_SPAWN, MONSTERS_PER_SPAWN_MORE_EVERY_DAYS, MONSTERS_PER_SPAWN_MOST, MONSTER_MAX_MORE_PER_DAY,
     COMBAT_STEP_LIMIT, DOKKAEBI_CLUB_ATTACK, DOKKAEBI_HORN_ATTACK, DOKKAEBI_MAX_ON_SCREEN, DOKKAEBI_WIDTH, MONSTER_MAX_MOST, MONSTER_MAX_ON_SCREEN, PHYSICS_STEP_SECONDS,
-    PLAYER_ATTACK_RANGE, PLAYER_HP_PER_LEVEL, POISON_DAMAGE, POISON_RANGE, PLAYER_HURT_INVINCIBLE_SECONDS, PLAYER_START_HP, SCREEN_WIDTH,
+    PLAYER_ATTACK_RANGE, PLAYER_ATTACK_SAME_SPOT, PLAYER_HP_PER_LEVEL, POISON_DAMAGE, POISON_RANGE, PLAYER_HURT_INVINCIBLE_SECONDS, PLAYER_START_HP, SCREEN_WIDTH,
     SKELETON_SPAWN_CHANCE, SKELETON_WIDTH, SPAWN_SECONDS_SHORTER_PER_DAY, SPAWN_SECONDS_SHORTEST, ZOMBIE_ATTACK, ZOMBIE_FLOAT_CHANCE, ZOMBIE_MAX_ON_SCREEN,
     ZOMBIE_SPAWN_SECONDS, ZOMBIE_WIDTH,
 };
@@ -169,6 +169,11 @@ fn is_in_front(player_rect: Rect, facing: Facing, target: Rect) -> bool {
 /// 공격 범위 안이고 바라보는 쪽에 있으면 맞는다. 이음매 너머도 닿는다.
 pub fn is_reached(player_rect: Rect, facing: Facing, range: f32, target: Rect) -> bool {
     let target = nearest_copy(target, player_rect.center().x);
+    // 가운데가 딱 겹쳤으면 앞뒤를 묻지 않는다. 소수점 오차로 안 맞는 일이 없게 한다 (D141)
+    let on_same_spot = (target.center().x - player_rect.center().x).abs() <= PLAYER_ATTACK_SAME_SPOT;
+    if on_same_spot && really_overlaps(player_rect, target) {
+        return true;
+    }
     attack_box_with_range(player_rect, facing, range).overlaps(&target) && is_in_front(player_rect, facing, target)
 }
 
@@ -309,7 +314,6 @@ impl Combat {
             self.zombies.step(step, seen_x, world, &mut events);
             let defeated = self.skeletons.step(step, seen_x, world, &mut events);
             self.gain_experience(defeated, &mut events);
-            self.defeat_skeletons_touching(player_rect, &mut events);
             if !self.player_is_hidden {
                 self.get_hurt_by_touching_zombie(player_rect, &mut events);
                 self.get_hurt_by_skeletons(player_rect, &mut events);
@@ -749,21 +753,6 @@ impl Combat {
         if self.health.is_down() {
             events.push(CombatEvent::PlayerDown);
         }
-    }
-
-    /// 주인공 몸에 닿은 스켈레톤은 단계와 체력에 상관없이 쓰러지고 경험치를 준다. 주인공은 다치지 않는다.
-    /// 손 공격보다 먼저 본다 (D46).
-    fn defeat_skeletons_touching(&mut self, player_rect: Rect, events: &mut Vec<CombatEvent>) {
-        let mut defeated = 0;
-        self.skeletons.list.retain(|skeleton| {
-            let touched = really_overlaps(skeleton.rect(), player_rect);
-            if touched {
-                events.push(CombatEvent::SkeletonDefeated { at: skeleton.rect().center() });
-                defeated += 1;
-            }
-            !touched
-        });
-        self.gain_experience(defeated, events);
     }
 
     fn get_hurt_by_touching_zombie(&mut self, player_rect: Rect, events: &mut Vec<CombatEvent>) {

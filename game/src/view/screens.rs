@@ -383,12 +383,27 @@ fn draw_zombies(assets: &Assets, game: &Game, tint: Color) {
     }
 }
 
+/// 겹쳐 선 도깨비(D142)를 그리는 순서: 왼쪽 무리, 오른쪽 무리 차례로, 무리마다 먼 쪽부터. 주인공과 싸우는 가장 가까운 도깨비가 맨 앞에 보인다.
+/// `from_player`는 주인공에서 잰 x 거리 (왼쪽이 음수). 두 무리의 거리를 서로 비교하지 않아서 서 있는 동안 순서가 바뀌어 깜빡이는 일이 없다.
+fn dokkaebi_draw_order(from_player: &[f32]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..from_player.len()).collect();
+    order.sort_by(|a, b| {
+        let (a, b) = (from_player[*a], from_player[*b]);
+        (a >= 0.0).cmp(&(b >= 0.0)).then(b.abs().total_cmp(&a.abs()))
+    });
+    order
+}
+
 /// 도깨비 (US-147): 플레이어 쪽을 보고, 걸을 때는 두 장을 번갈아, 방망이를 들 때는 든 모습으로 뒤로 젖히며 떨고, 쉴 때는 서 있다.
 /// 맞으면 좀비처럼 번쩍. 몸 네모(54×72) 아래 가운데에 발을 맞추고 96×128 그림 한 장을 통째로 그린다 (그림 아래 여백만큼 내려서).
 fn draw_dokkaebis(assets: &Assets, game: &Game, tint: Color) {
     let frozen = game.is_over();
     let (picture_height, feet_drop) = sprites::dokkaebi_picture_size(DOKKAEBI_SPRITE_HEIGHT);
-    for (i, dokkaebi) in game.combat.dokkaebis.list.iter().enumerate() {
+    let list = &game.combat.dokkaebis.list;
+    let player_x = game.player.rect().center().x;
+    let from_player: Vec<f32> = list.iter().map(|d| shortest_dx(player_x, d.rect().center().x)).collect();
+    for i in dokkaebi_draw_order(&from_player) {
+        let dokkaebi = &list[i];
         let r = nearest_copy(dokkaebi.rect(), view_center(game));
         // 몬스터 세계에는 60마리가 있다: 방망이와 독 기운까지 화면 밖이면 그리지 않는다
         if (r.center().x - view_center(game)).abs() > VIRTUAL_WIDTH / 2.0 + DOKKAEBI_OFF_SCREEN {
@@ -749,7 +764,6 @@ pub fn draw_play(
             gate::draw_return_gate_name(text, name, alpha);
         }
     }
-    // 안테나 힌트 글 "삐삐" (US-162): 주인공 머리 위. 큰 글·손 닿는 물건 표시·캐기 막대·시민 말풍선과 겹치면 글만 쉰다
     // 말하고 있는 시민들의 말풍선 자리 (화면 좌표)
     let citizen_bubbles: Vec<Rect> = game
         .citizens
@@ -759,6 +773,7 @@ pub fn draw_play(
         .filter(|(i, w)| on_map && ended.is_none() && !w.is_walking() && effects.citizen_talks(*i))
         .map(|(_, w)| bubble_rect(text, CITIZEN_HELP_TEXT, places::near_view(view_x, w.rect.center().x) - camera_x, w.rect.y - CITIZEN_BUBBLE_GAP))
         .collect();
+    // 안테나 힌트 글 "삐삐" (US-162): 주인공 머리 위. 큰 글·손 닿는 물건 표시·캐기 막대·시민 말풍선과 겹치면 글만 쉰다
     let mut beep_bubble = None;
     if let Some(strength) = beep.filter(|_| game.mining_progress().is_none()) {
         let (x, y) = (r.center().x, feet.y - height - BEEP_ABOVE_HEAD);
@@ -840,6 +855,14 @@ pub fn draw_play(
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn nearest_dokkaebi_of_each_side_is_drawn_last_and_the_order_does_not_flicker() {
+        assert_eq!(dokkaebi_draw_order(&[-70.0, -50.0, 50.0, 70.0, 90.0]), vec![0, 1, 4, 3, 2]);
+        // 양쪽 거리가 조금씩 엎치락뒤치락해도 순서는 그대로다
+        assert_eq!(dokkaebi_draw_order(&[-50.1, 50.0]), dokkaebi_draw_order(&[-50.0, 50.1]));
+        assert!(dokkaebi_draw_order(&[]).is_empty());
+    }
 
     #[test]
     fn car_moves_only_while_riding_and_rolling() {

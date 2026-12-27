@@ -806,9 +806,9 @@ mod tests {
         assert!(g.gate_here().is_none());
         assert!(g.go_to_gate_night_with_antenna());
         assert!(v.apply(&mut g, tap, true) && !v.open, "열리면 가방이 닫힌다");
-        assert!(g.gate_here().is_some() && g.gathering.bag.has_antenna, "안테나는 남는다");
+        assert!(g.gate_here().is_some() && !g.gathering.bag.has_antenna, "문을 열면 안테나는 사라진다 (US-163, D140)");
         v.open_bag();
-        refused(&mut g, &mut v, CantOpenGate::AlreadyOpen);
+        assert!(shown_slots(&g).iter().all(|(_, slot)| *slot != BagSlot::Antenna), "가방의 칸도 사라진다");
     }
 
     #[test]

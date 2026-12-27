@@ -423,6 +423,7 @@ fn the_last_one_gone_at_six_does_not_say_a_gate_opened() {
     // 그 상은 어젯밤 것이다. 오늘 밤에는 다시 60마리가 있다
     g.clock.update(DAY_SECONDS);
     g.update(&still(), FRAME);
+    g.gathering.bag.has_antenna = true; // 아침에 생긴 새 안테나를 주웠다 (D140)
     assert!(g.use_antenna());
     go_in(&mut g);
     assert_eq!(g.combat.dokkaebis.list.len(), 60);
@@ -464,6 +465,7 @@ fn the_next_night_starts_all_over() {
     g.clock.update(DAY_SECONDS);
     g.update(&still(), FRAME);
     stand_at(&mut g, GATE_SPOT);
+    g.gathering.bag.has_antenna = true; // 아침에 생긴 새 안테나를 주웠다 (D140)
     assert!(g.use_antenna(), "{:?}", g.why_cant_open_gate());
     go_in(&mut g);
     assert_eq!((g.combat.dokkaebis.list.len(), g.cubes_here().len()), (60, 3));

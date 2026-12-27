@@ -689,7 +689,7 @@ fn night_goals_follow_the_mission_table() {
 }
 
 #[test]
-fn monsters_count_hands_poison_and_skeleton_touch() {
+fn monsters_count_hands_poison_and_a_beaten_skeleton_but_not_a_touch() {
     let mut g = night_game(MissionKind::Monsters);
     // 맨손으로
     zombie_in_front(&mut g);
@@ -708,10 +708,13 @@ fn monsters_count_hands_poison_and_skeleton_touch() {
         }
     }
     assert_eq!(mission_count(&g), 2);
-    // 스켈레톤에 닿아 쓰러뜨리기
+    // 스켈레톤은 닿기만 하면 안 세고 (D141), 때려서 쓰러뜨리면 센다
     let body = g.player.rect();
     g.combat.skeletons.list.push(Skeleton::new(body.x, GROUND_Y, SkeletonStage::Normal));
     g.update(&idle(), FRAME);
+    assert_eq!(mission_count(&g), 2);
+    g.combat.skeletons.list[0].hp = 1;
+    g.update(&attack(), FRAME);
     assert_eq!(mission_count(&g), 3);
 }
 

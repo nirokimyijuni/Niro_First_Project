@@ -841,6 +841,7 @@ async fn main() {
                                 GatherEvent::PushedOutOfCave => effects.show_message(config::CAVE_NIGHT_OUT_TEXT),
                                 GatherEvent::CaveClosed => effects.show_message(config::CAVE_CLOSED_TEXT),
                                 GatherEvent::AntennaPicked { at } => effects.on_antenna_found(at, game.antenna_how_text()),
+                                GatherEvent::AntennaAppeared => effects.on_new_antenna(),
                                 GatherEvent::LetterReceived => effects.on_letter_received(game.player.rect().center()),
                                 GatherEvent::GateOpened { at } => effects.on_gate_opened(at),
                                 GatherEvent::GateClosed { at } => effects.gate.on_closed(at),

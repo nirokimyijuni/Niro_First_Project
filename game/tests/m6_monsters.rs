@@ -306,14 +306,18 @@ fn morning_clears_monsters_and_shots_even_off_screen() {
 // ---- 엘리 관찰: 왼쪽 끝에서 스켈레톤 옆에 있어도 안 맞음 ----
 
 #[test]
-fn skeleton_on_the_same_spot_is_defeated_at_both_map_ends_and_in_the_middle() {
+fn skeleton_on_the_same_spot_stays_and_does_not_hurt_by_touch_at_both_map_ends_and_in_the_middle() {
     let flat = World { width: WORLD_WIDTH, ground_y: GROUND_Y, obstacles: vec![] };
     for x in [0.0, 400.0, WORLD_WIDTH - SKELETON_WIDTH] {
         for stage in [SkeletonStage::Normal, SkeletonStage::Half, SkeletonStage::Full] {
             let mut c = Combat::new(7);
             c.skeletons.list.push(Skeleton::new(x, GROUND_Y, stage));
+            if stage == SkeletonStage::Half {
+                c.health.stay_safe_for(1.0); // 손 공격은 빼고 닿는 것만 본다
+            }
             let events = c.update(FRAME, true, body_at(x, &flat), &flat);
-            assert!(events.iter().any(|e| matches!(e, CombatEvent::SkeletonDefeated { .. })), "x {x}, {stage:?}");
+            assert!(!events.iter().any(|e| matches!(e, CombatEvent::SkeletonDefeated { .. })), "x {x}, {stage:?}: 닿아도 안 쓰러진다 (D141)");
+            assert!(!c.skeletons.list.is_empty());
             assert_eq!(c.health.hp(), PLAYER_START_HP, "닿아서는 안 다친다");
         }
     }

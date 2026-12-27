@@ -1,6 +1,7 @@
 //! 안테나 (US-151, D123·D124): 새 게임마다 맵이나 동굴 어딘가에 하나 놓여 있고, 주우면 가방에 들어간다.
+//! 저승문을 열면 사라지고, 다음 날 아침 다른 구역에 새 안테나가 생긴다 (US-163, D140).
 //!
-//! - 자리는 게임 시드로 한 번 뽑고 그 게임 동안 그대로다. 먼저 구역을 고르게 뽑고, 그 안에서 자리를 뽑는다.
+//! - 자리는 게임 시드로 만든 안테나 주사위로 생길 때마다 뽑고, 쓸 때까지 그대로다. 먼저 구역을 고르게 뽑고, 그 안에서 자리를 뽑는다.
 //! - 동굴에서는 광석 덩이 사이 틈 하나를 고르게 뽑는다 (BUG-047).
 //! - 집 안에는 안 나온다 (아이 결정). 집 그림에 가리는 곳도 피한다.
 //! - 켜고 끄기, 줍기, 가방에 넣기는 `Game`이 맡는다.
@@ -49,11 +50,15 @@ pub struct Antenna {
 }
 
 impl Antenna {
-    /// `seed`로 자리를 뽑는다. 같은 시드면 늘 같은 자리다. 상자·몬스터·문제 뽑기와는 따로 굴린다.
+    /// 안테나 자리만 뽑는 주사위. 같은 시드면 늘 같은 차례로 나온다. 상자·몬스터·문제 뽑기와는 따로 굴린다.
+    pub fn dice(seed: u32) -> SeededRandom {
+        SeededRandom::new(seed ^ ANTENNA_SEED_MIX)
+    }
+
+    /// 주사위 `random`으로 새 자리를 뽑는다. `last_place`(바로 전 안테나의 구역)에는 놓지 않는다 (D140).
     /// `ANTENNA_SPOT_TRIES`번 안에 빈자리를 못 찾으면 `ANTENNA_FALLBACK_X`에 놓는다.
-    pub fn on_new_map(world: &World, cave: &World, seed: u32) -> Antenna {
-        let mut random = SeededRandom::new(seed ^ ANTENNA_SEED_MIX);
-        let places = AntennaPlace::ALL;
+    pub fn at_random_spot(world: &World, cave: &World, last_place: Option<AntennaPlace>, random: &mut SeededRandom) -> Antenna {
+        let places: Vec<AntennaPlace> = AntennaPlace::ALL.into_iter().filter(|place| Some(*place) != last_place).collect();
         let place = places[((random.next_unit() * places.len() as f32) as usize).min(places.len() - 1)];
         if place == AntennaPlace::Cave {
             let gaps = cave_gaps(cave);

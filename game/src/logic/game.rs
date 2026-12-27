@@ -77,8 +77,10 @@ pub enum GatherEvent {
     CaveClosed,
     /// 제작대를 열었다.
     CraftingOpened,
-    /// 안테나를 주웠다 (`ANTENNA_FOUND_TEXT`, US-151). `at`은 안테나 가운데다. 동굴 안이면 동굴 좌표다. 한 판에 한 번만 온다.
+    /// 안테나를 주웠다 (`ANTENNA_FOUND_TEXT`, US-151). `at`은 안테나 가운데다. 동굴 안이면 동굴 좌표다.
     AntennaPicked { at: Vec2 },
+    /// 안테나를 쓴 다음 날 아침, 새 안테나가 생겼다 (`ANTENNA_NEW_TEXT`, US-163). 어디인지는 지도와 "삐삐"가 알려 준다.
+    AntennaAppeared,
     /// 저승문이 열렸다 (`GATE_OPENED_TEXT`, US-152). `at`은 문 가운데다.
     GateOpened { at: Vec2 },
     /// 아침이 되어 저승문이 닫혔다. `at`은 문이 있던 가운데다.
@@ -236,6 +238,12 @@ pub struct Game {
     /// 이 판의 안테나 (US-151). 주우면 `gathering.bag.has_antenna`가 true가 되고, 지도(US-149)에 그리려고 자리는 남겨 둔다.
     /// 안 주운 것만 볼 때는 `unpicked_antenna`를 쓴다. M1 연습 맵과 줍지 않고 가방에 넣은 `?qa`에서는 None이다.
     antenna: Option<Antenna>,
+    /// 안테나 자리만 뽑는 주사위 (US-163). 생길 때마다 이어서 굴려서 자리가 매번 다르다.
+    antenna_random: SeededRandom,
+    /// 안테나를 쓴 날 (US-163). 다음 날이 되면 새 안테나가 생기고 None이 된다.
+    antenna_used_day: Option<u32>,
+    /// 바로 전에 쓴 안테나가 있던 구역. 새 안테나는 여기에 안 생긴다. 어디서 주웠는지 모르면 (`?qa`) None이다.
+    last_antenna_place: Option<AntennaPlace>,
     /// false면 안테나가 보이지도 주워지지도 않는다. 시작 값은 `ANTENNA_IN_NORMAL_PLAY`.
     antenna_is_on: bool,
     /// 열린 저승문 (US-152). 화면과 규칙은 `gate_here`로 본다.
@@ -263,6 +271,7 @@ impl Game {
     pub fn on_world(kind: CharacterKind, seed: u32, world: World) -> Game {
         let spawn = Vec2::new(PLAYER_SPAWN_X, world.ground_y - PLAYER_HEIGHT);
         let cave_world = World::cave();
+        let mut antenna_random = Antenna::dice(seed);
         let mut missions = Missions::new(seed);
         // 미스가 없는 M1 연습 맵에는 미스 찾기 미션이 나오지 않는다.
         if !world.is_long_map() {
@@ -278,7 +287,10 @@ impl Game {
             practice: None,
             practice_events: Vec::new(),
             practice_hit_flag: false,
-            antenna: world.is_long_map().then(|| Antenna::on_new_map(&world, &cave_world, seed)),
+            antenna: world.is_long_map().then(|| Antenna::at_random_spot(&world, &cave_world, None, &mut antenna_random)),
+            antenna_random,
+            antenna_used_day: None,
+            last_antenna_place: None,
             antenna_is_on: ANTENNA_IN_NORMAL_PLAY,
             gate: None,
             monster_world: None,
@@ -410,6 +422,7 @@ impl Game {
             self.return_in_the_morning();
         }
         self.close_gate_after_its_night();
+        self.put_new_antenna_the_next_day();
 
         // 갑옷 시간은 게임 속 시간이다: 빨리감기 배수만큼 빨리 준다 (임시-26).
         if self.shop.wear_armor(world_dt) {
@@ -1545,6 +1558,35 @@ impl Game {
         }
     }
 
+    /// 안테나를 써서 다음 날 아침을 기다리는 중이면 true (US-163): 가방에도 맵에도 안테나가 없다.
+    pub fn is_waiting_for_new_antenna(&self) -> bool {
+        self.antenna_used_day.is_some()
+    }
+
+    /// 쓴 안테나가 가방에서 사라진다 (US-163). 있던 자리도 비워서 옛 안테나가 맵에 다시 나타나지 않는다.
+    fn use_up_antenna(&mut self) {
+        self.gathering.bag.has_antenna = false;
+        self.last_antenna_place = self.antenna.take().map(|antenna| antenna.place);
+        self.antenna_used_day = Some(self.clock.day_number());
+    }
+
+    /// 안테나를 쓴 다음 날이 되었으면 다른 구역에 새 안테나를 놓는다 (US-163). 주인공이 몬스터 세계에서 돌아온 뒤에 부른다.
+    /// 날짜로 보아서 `?qa`가 시계만 넘겨도 생긴다. 판이 끝나는 아침에는 놓지 않는다.
+    fn put_new_antenna_the_next_day(&mut self) {
+        let next_day_came = self.antenna_used_day.is_some_and(|day| day < self.clock.day_number());
+        let last_morning = self.clock.nights_survived() >= DAYS_TO_CLEAR;
+        if !next_day_came || last_morning || self.is_over() || !self.world.is_long_map() {
+            return;
+        }
+        // 부서졌다가 곧 돌아올 상자 자리에도 놓지 않는다.
+        let World { width, ground_y, .. } = self.world;
+        let boxes = self.boxes.list.iter().map(|the_box| the_box.rect);
+        let with_every_box = World { width, ground_y, obstacles: self.world.obstacles.iter().copied().chain(boxes).collect() };
+        self.antenna = Some(Antenna::at_random_spot(&with_every_box, &self.cave_world, self.last_antenna_place, &mut self.antenna_random));
+        self.antenna_used_day = None;
+        self.gather_events.push(GatherEvent::AntennaAppeared);
+    }
+
     /// 안테나를 주운 뒤에 이어지는 글 (US-162). 저승문을 아직 열 수 없는 날이면 "내일 밤에"라고 한다.
     pub fn antenna_how_text(&self) -> &'static str {
         if self.clock.day_number() < GATE_FIRST_DAY {
@@ -1646,6 +1688,8 @@ impl Game {
             antenna: antenna.map(|a| on_map(a.place == AntennaPlace::Cave, a.rect.center().x)),
             antenna_place: antenna.map(|a| a.place),
             antenna_found: self.gathering.bag.has_antenna,
+            antenna_used: self.is_waiting_for_new_antenna(),
+            is_last_day: self.clock.day_number() >= DAYS_TO_CLEAR,
         })
     }
 
@@ -1689,6 +1733,7 @@ impl Game {
         let on_map = |x: f32| ground.keep_on_map(x - ANTENNA_SIZE / 2.0, ANTENNA_SIZE) + ANTENNA_SIZE / 2.0;
         let free = spots.map(on_map).find(|x| is_free_spot(ground, self.in_cave, *x));
         self.antenna = Some(Antenna::standing_at(ground, self.in_cave, free.unwrap_or(x)));
+        self.antenna_used_day = None;
         true
     }
 
@@ -1724,7 +1769,8 @@ impl Game {
         }
     }
 
-    /// 가방에서 안테나를 쓴다: 바로 옆에 저승문이 열린다. 안테나는 가방에 남는다. 안 열렸으면 false다.
+    /// 가방에서 안테나를 쓴다: 바로 옆에 저승문이 열린다. 문이 열리면 안테나는 사라지고 다음 날 아침 새것이 생긴다 (US-163).
+    /// 안 열렸으면 안테나는 그대로고 false다.
     pub fn use_antenna(&mut self) -> bool {
         // 판이 끝났거나 창이 열려 있으면 이유 없이 아무 일도 없다 (`why_cant_open_gate`가 None을 준다).
         if !self.can_use_potion_now() || self.why_cant_open_gate().is_some() {
@@ -1732,6 +1778,7 @@ impl Game {
         }
         let gate = Gate::beside_player(&self.world, self.player.rect(), self.clock.day_number());
         self.gate = Some(gate);
+        self.use_up_antenna();
         self.gather_events.push(GatherEvent::GateOpened { at: gate.rect.center() });
         true
     }
@@ -1760,6 +1807,7 @@ impl Game {
             self.antenna = None;
         }
         self.gathering.bag.has_antenna = true;
+        self.antenna_used_day = None;
         // 하루는 낮과 밤 두 구간이라 1일째 아침부터 세어도 이만큼이면 된다.
         for _ in 0..GATE_FIRST_DAY * 2 {
             if self.clock.is_night() && self.clock.day_number() >= GATE_FIRST_DAY {

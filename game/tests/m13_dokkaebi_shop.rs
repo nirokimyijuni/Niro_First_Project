@@ -328,6 +328,58 @@ fn zombie_skeleton_and_dokkaebi_each_turn_into_exactly_ten_coins() {
     }
 }
 
+fn skeletons_defeated(events: &[GameEvent]) -> usize {
+    events.iter().filter(|e| matches!(e, GameEvent::Combat(CombatEvent::SkeletonDefeated { .. }))).count()
+}
+
+/// D141: 스켈레톤은 몸에 닿아도 쓰러지지 않는다. 방망이를 들고 닿기만 해서는 동전도 없다.
+#[test]
+fn a_skeleton_touching_the_club_holder_neither_falls_nor_gives_coins() {
+    for stage in [SkeletonStage::Normal, SkeletonStage::Half, SkeletonStage::Full] {
+        let mut g = with_club(quiet_night());
+        g.combat.health.stay_safe_for(5.0);
+        g.combat.skeletons.list.push(Skeleton::new_on_day(5, player_x(&g), GROUND_Y, stage));
+        let events = run(&mut g, 1.0);
+        assert_eq!((skeletons_defeated(&events), coins_told(&events), g.wallet.coins()), (0, vec![], 0), "{stage:?}");
+        assert!(!g.combat.skeletons.list.is_empty(), "{stage:?}");
+    }
+}
+
+/// BUG-058: 실제 놀이처럼. 날마다, 단계마다, 한 마리나 뒤에 숨은 것까지 여러 마리를, 가만히 서서나 걸어가며 여러 번 때린다.
+/// 걸을 때는 지나쳤으면 뒤돌아 온다 (닿아서는 안 쓰러지니까, D141).
+#[test]
+fn every_skeleton_beaten_with_the_club_pays_ten_coins() {
+    for day in 1..=7 {
+        for stage in [SkeletonStage::Normal, SkeletonStage::Half, SkeletonStage::Full] {
+            for (many, walks) in [(1, false), (1, true), (3, false), (3, true)] {
+                let name = format!("{day}일째 {stage:?} {many}마리 걷기 {walks}");
+                let mut g = with_club(quiet_night());
+                g.coins.list.clear(); // 걷다가 상자 위 코인을 줍지 않게
+                // 다른 무기를 들었다가 방망이로 막 바꿨다
+                g.weapons.hold(Weapon::Hands);
+                g.weapons.hold(Weapon::DokkaebiClub);
+                let x = player_x(&g);
+                for i in 0..many {
+                    g.combat.skeletons.list.push(Skeleton::new_on_day(day, x + 60.0 + i as f32 * 8.0, GROUND_Y, stage));
+                }
+                let (mut fell, mut coins) = (0, 0);
+                for frame in 0..60 * 4 {
+                    g.combat.health.stay_safe_for(1.0);
+                    let nearest = g.combat.skeletons.list.iter().map(|s| s.rect().center().x - g.player.rect().center().x).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                    let (left, right) = (walks && nearest.is_some_and(|dx| dx < -30.0), walks && nearest.is_none_or(|dx| dx > 30.0));
+                    let input = PlayerInput { left, right, attack_pressed: frame % 12 == 0, ..Default::default() };
+                    let events = g.update(&input, FRAME);
+                    fell += skeletons_defeated(&events);
+                    coins += coins_told(&events).len();
+                }
+                assert!(fell >= many, "{name}: {fell}");
+                assert_eq!(coins, fell, "{name}");
+                assert_eq!(g.wallet.coins(), coins as u32 * 10, "{name}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_monster_that_still_stands_gives_nothing_yet() {
     let mut g = with_club(quiet_night());
@@ -442,9 +494,12 @@ fn the_club_breaks_boxes_like_an_axe() {
 
 // ---- 감투 ----
 
+/// D139 (부모님 결정 2026-12-27): 감투가 너무 강해서 30초로 줄였다.
 #[test]
-fn the_hat_lasts_300_real_seconds_whatever_the_clock_speed() {
-    assert_eq!(DOKKAEBI_HAT_SECONDS, 300.0);
+fn the_hat_lasts_30_real_seconds_whatever_the_clock_speed() {
+    assert_eq!(DOKKAEBI_HAT_SECONDS, 30.0);
+    assert!(DOKKAEBI_HAT_HELP_TEXT.starts_with(&format!("{DOKKAEBI_HAT_SECONDS}초 동안")), "설명 글도 같은 시간");
+    let lasts = DOKKAEBI_HAT_SECONDS as f64;
     for (name, mut g, scale) in [
         ("보통", quiet_night(), 1.0),
         ("빨리감기", quiet_night(), DEV_FAST_FORWARD_SCALE),
@@ -455,7 +510,7 @@ fn the_hat_lasts_300_real_seconds_whatever_the_clock_speed() {
         g.shop.put_on_armor(logic::shop::Armor::DiaRarelite); // 시민과 몬스터에 쓰러지지 않게
         let (mut played, mut ended_at, mut warned_at) = (0.0_f64, None, None);
         // 퀴즈가 여러 번 열려도 넉넉한 횟수
-        for _ in 0..60 * 400 {
+        for _ in 0..60 * (DOKKAEBI_HAT_SECONDS as usize + 100) {
             if g.math.is_open() {
                 g.math = logic::math::MathQuiz::new(1);
             }
@@ -475,8 +530,8 @@ fn the_hat_lasts_300_real_seconds_whatever_the_clock_speed() {
         }
         assert!(!g.is_over(), "{name}");
         let ended_at = ended_at.unwrap_or_else(|| panic!("{name}: 끝나야 한다"));
-        assert!((ended_at - 300.0).abs() < 0.1, "{name}: {ended_at}");
-        assert!((warned_at.unwrap() - (300.0 - DOKKAEBI_HAT_WARNING_SECONDS as f64)).abs() < 0.1, "{name}");
+        assert!((ended_at - lasts).abs() < 0.1, "{name}: {ended_at}");
+        assert!((warned_at.unwrap() - (lasts -DOKKAEBI_HAT_WARNING_SECONDS as f64)).abs() < 0.1, "{name}");
         assert_eq!(g.shop.hat_seconds_left(), 0.0);
         assert!(!g.is_hidden_from_monsters());
     }
@@ -605,7 +660,7 @@ fn when_the_hat_ends_they_come_back_but_hit_one_at_a_time() {
     }
     let far = g.combat.dokkaebis.list.iter().map(|d| d.rect().center().x).find(|d| shortest_dx(x, *d).abs() > 900.0).unwrap();
     run(&mut g, DOKKAEBI_HAT_SECONDS - 0.5);
-    assert!(g.combat.dokkaebis.list.iter().any(|d| d.rect().center().x == far), "5분 동안 안 움직였다");
+    assert!(g.combat.dokkaebis.list.iter().any(|d| d.rect().center().x == far), "감투를 쓴 동안 안 움직였다");
     let hp = g.combat.health.hp();
     let events = run(&mut g, 0.4);
     assert_eq!(hurt_count(&events), 0);

@@ -57,7 +57,7 @@ pub const TO_MAP_TEXT: &str = "지도 보기";
 /// 처음 닫았을 때 "편지를 받았어요!" 다음에 이어지는 글
 pub const MAP_GOT_TEXT: &str = "가방에 지도가 들어왔어요!";
 
-/// 우체통 그림 두 장. 못 받은 그림은 비어 있고 안 그린다.
+/// 우체통 그림 두 장. 한 장을 못 받았으면 받은 그림을 대신 그리고, 둘 다 못 받았으면 안 그린다.
 pub struct PostboxArt {
     pictures: Vec<Option<Texture2D>>,
 }
@@ -83,10 +83,15 @@ impl PostboxArt {
     }
 
     fn draw(&self, has_letter: bool, r: Rect, tint: Color) {
-        if let Some(Some(picture)) = self.pictures.get(has_letter as usize) {
+        if let Some(picture) = wanted_or_other(&self.pictures, has_letter as usize) {
             draw_texture_ex(picture, r.x, r.y, tint, DrawTextureParams { dest_size: Some(r.size()), ..Default::default() });
         }
     }
+}
+
+/// `wanted`번째 그림. 못 받았으면 받은 다른 그림.
+fn wanted_or_other<T>(pictures: &[Option<T>], wanted: usize) -> Option<&T> {
+    pictures.get(wanted).and_then(Option::as_ref).or_else(|| pictures.iter().flatten().next())
 }
 
 /// 몸 네모 `r`에 꽉 차게 서는 그림의 자리: 둘레 빈 줄만큼 크게 그려서 발이 땅에 닿는다.
@@ -209,6 +214,14 @@ mod tests {
 
     /// 폰 화면 셋과 PC
     const SCREENS: [(f32, f32); 4] = [(960.0, 540.0), (812.0, 375.0), (740.0, 360.0), (915.0, 412.0)];
+
+    #[test]
+    fn a_missing_picture_is_replaced_by_the_other_one() {
+        assert_eq!(wanted_or_other(&[Some("그냥"), Some("편지")], 1), Some(&"편지"));
+        assert_eq!(wanted_or_other(&[Some("그냥"), None], 1), Some(&"그냥"));
+        assert_eq!(wanted_or_other(&[None, Some("편지")], 0), Some(&"편지"));
+        assert_eq!(wanted_or_other::<&str>(&[None, None], 0), None);
+    }
 
     #[test]
     fn art_fills_the_body_and_stands_on_the_ground() {

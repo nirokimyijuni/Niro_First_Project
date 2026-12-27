@@ -19,7 +19,7 @@ use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
 use super::upgrade::keep_words;
 use crate::config::{
-    ANTENNA_FOUND_TEXT, LETTER_RECEIVED_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, CUBE_MINED_TEXT, DIAMOND_PICKAXE_GONE_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, HOT_SEA_TEXT, MISS_FOUND_TEXT, MONSTER_PLACE_ENTERED_TEXTS, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE, RETURN_GATE_OPENED_TEXT,
+    ANTENNA_FOUND_TEXT, ANTENNA_NEW_TEXT, LETTER_RECEIVED_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, CUBE_MINED_TEXT, DIAMOND_PICKAXE_GONE_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, HOT_SEA_TEXT, MISS_FOUND_TEXT, MONSTER_PLACE_ENTERED_TEXTS, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE, RETURN_GATE_OPENED_TEXT,
     DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
@@ -445,6 +445,12 @@ impl Effects {
         self.burst(BurstKind::Found, at);
         self.show_message(ANTENNA_FOUND_TEXT);
         self.next_messages.push_back(Message::high(how, MONSTER_WORLD_WORDS_SECONDS));
+    }
+
+    /// 새 안테나가 생겼다 (US-163). 아침에 저절로 오는 글이라 떠 있는 글 뒤에 이어 보인다.
+    /// 몬스터 세계에서 돌아온 아침이면 `Returned`가 돌아온 글 뒤로 보낸다.
+    pub fn on_new_antenna(&mut self) {
+        self.next_messages.push_back(Message::high(ANTENNA_NEW_TEXT, MESSAGE_SECONDS));
     }
 
     /// 초대장을 처음 읽고 닫았다 (US-148): 별이 퍼지고 "편지를 받았어요!", 이어서 지도가 생긴 것을 알려 준다
@@ -1158,6 +1164,28 @@ mod tests {
         }
         seen.dedup();
         assert_eq!(seen, [event.texts(), &[CAR_OFF_TEXT]].concat());
+    }
+
+    #[test]
+    fn new_antenna_words_come_once_after_the_other_morning_words() {
+        // 몬스터 세계에서 돌아온 아침: 꼬끼오, 돌아왔어요, 새 안테나 차례로 (main은 안테나 글을 먼저 받는다)
+        let event = MonsterWorldEvent::Returned { at: vec2(300.0, 400.0) };
+        let mut e = Effects::new();
+        e.show_message(MONSTER_WORLD_ARRIVED_TEXT);
+        e.update(1.0 / 60.0);
+        e.on_new_antenna();
+        e.on_monster_world(event, false);
+        let seen: Vec<&str> = messages_until_quiet(&mut e).into_iter().map(|m| m.0).collect();
+        assert_eq!(seen, [event.texts(), &[ANTENNA_NEW_TEXT]].concat());
+        // 원래 맵에서 맞은 아침: 바로 나오고, 떠 있던 글이 있으면 끝난 뒤에 나온다
+        let mut e = Effects::new();
+        e.on_new_antenna();
+        e.update(1.0 / 60.0);
+        assert_eq!(e.message(), Some(ANTENNA_NEW_TEXT));
+        let mut e = Effects::new();
+        e.show_message(CAR_OFF_TEXT);
+        e.on_new_antenna();
+        assert_eq!(messages_until_quiet(&mut e), vec![(CAR_OFF_TEXT, false), (ANTENNA_NEW_TEXT, true)]);
     }
 
     /// 글이 모두 끝날 때까지 본 글들. 큰 글마다 위쪽 글인지도.

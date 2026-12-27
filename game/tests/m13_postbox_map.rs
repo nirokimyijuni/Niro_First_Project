@@ -300,7 +300,12 @@ fn map_opens_in_the_cave_and_at_night_but_not_in_the_monster_world() {
     tap(&mut g);
     assert!(!g.is_in_monster_world() && g.clock.is_night());
     assert!(g.open_map(), "돌아오면 밤에도 펴진다");
+    // 문을 열어서 안테나가 사라졌다 (D140, 전에는 "안테나를 찾았어요!"였다)
+    let view = g.map_view().unwrap();
+    assert_eq!((view.antenna, view.antenna_place, view.antenna_found, view.text()), (None, None, false, "내일 아침에 새 안테나가 나와요!"));
+    g.close_map();
     // `?qa`로 받은 안테나는 있던 자리가 없다
+    assert!(g.go_to_gate_night_with_antenna() && g.open_map());
     let view = g.map_view().unwrap();
     assert_eq!((view.antenna, view.antenna_place, view.antenna_found, view.text()), (None, None, true, "안테나를 찾았어요!"));
 }

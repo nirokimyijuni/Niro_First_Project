@@ -9,7 +9,8 @@ mod logic;
 use config::*;
 use logic::character::CharacterKind;
 use logic::antenna::{Antenna, AntennaPlace};
-use logic::game::{Game, GatherEvent, Usable};
+use logic::game::{Game, GameEvent, GatherEvent, Usable};
+use logic::monster_world::MonsterWorldEvent;
 use logic::player::{Facing, PlayerInput};
 use logic::world::{really_overlaps, World};
 use macroquad::math::Rect;
@@ -22,7 +23,7 @@ fn new_game(seed: u32) -> Game {
 }
 
 fn antenna_of(seed: u32) -> Antenna {
-    Antenna::on_new_map(&World::long_map(seed), &World::cave(), seed)
+    Antenna::at_random_spot(&World::long_map(seed), &World::cave(), None, &mut Antenna::dice(seed))
 }
 
 /// 캐기 버튼(E)을 한 번 눌렀다 뗀다.
@@ -75,7 +76,7 @@ fn every_place_comes_up_evenly_and_never_inside_the_house() {
 fn antenna_never_touches_or_hides_behind_other_things() {
     for seed in 0..MANY_SEEDS {
         let (world, cave) = (World::long_map(seed), World::cave());
-        let antenna = Antenna::on_new_map(&world, &cave, seed);
+        let antenna = antenna_of(seed);
         // 동굴은 광석 덩이 사이 좁은 틈에도 놓는다 (BUG-047, 부모님: "상관없어"). 겹치지만 않으면 된다.
         let clear = if antenna.place == AntennaPlace::Cave { 0.0 } else { ANTENNA_CLEAR_AROUND };
         let around = Rect::new(antenna.rect.x - clear, GROUND_Y - PLAYER_HEIGHT, ANTENNA_SIZE + clear * 2.0, PLAYER_HEIGHT + 1.0);
@@ -257,6 +258,230 @@ fn antenna_stays_in_the_bag_through_shop_crafting_and_slam() {
     g.update(&PlayerInput::default(), FRAME);
     assert!(g.gathering.bag.has_antenna);
     assert!(!new_game(1).gathering.bag.has_antenna, "새 게임이면 다시 찾는다");
+}
+
+// ---- 쓰면 사라지고 다음 날 아침 새로 생긴다 (US-163, D140) ----
+
+const A_DAY: f32 = DAY_SECONDS + NIGHT_SECONDS;
+
+/// 시계만 `day`일째 밤이 막 시작된 때로 옮긴다.
+fn go_to_night(g: &mut Game, day: u32) {
+    let already = (g.clock.day_number() - 1) as f32 * A_DAY + if g.clock.is_night() { DAY_SECONDS } else { 0.0 };
+    let left_before = g.clock.seconds_left_in_phase();
+    let phase = if g.clock.is_night() { NIGHT_SECONDS } else { DAY_SECONDS };
+    g.clock.update((day - 1) as f32 * A_DAY + DAY_SECONDS + 1.0 - already - (phase - left_before));
+    assert_eq!((g.clock.day_number(), g.clock.is_night()), (day, true));
+}
+
+/// 06:00 바로 앞으로 가서 아침까지 조금씩 흘린다. 그동안 온 줍기·안테나 일을 돌려준다.
+fn until_morning(g: &mut Game) -> Vec<GatherEvent> {
+    assert!(g.clock.is_night());
+    g.clock.update(g.clock.seconds_left_in_phase() - 0.2);
+    (0..30).for_each(|_| {
+        g.combat.health.stay_safe_for(1.0);
+        g.update(&PlayerInput::default(), FRAME);
+    });
+    assert!(!g.clock.is_night());
+    g.take_gather_events()
+}
+
+fn appeared(events: &[GatherEvent]) -> usize {
+    events.iter().filter(|e| matches!(e, GatherEvent::AntennaAppeared)).count()
+}
+
+/// 안테나를 주워서 `day`일째 밤에 문을 연 게임. 지도도 있다. 돌려주는 구역은 쓴 안테나가 있던 곳이다.
+fn used_on_night(seed: u32, day: u32) -> (Game, AntennaPlace) {
+    let mut g = new_game(seed);
+    g.missions.turn_off_all();
+    g.put_map_in_bag();
+    let place = go_to_antenna(&mut g, seed).place;
+    tap(&mut g);
+    assert!(g.gathering.bag.has_antenna);
+    g.in_cave = false;
+    go_to_night(&mut g, day);
+    assert!(g.use_antenna());
+    g.take_gather_events();
+    (g, place)
+}
+
+fn map_now(g: &mut Game) -> logic::postbox::MapView {
+    assert!(g.open_map());
+    let view = g.map_view().unwrap();
+    g.close_map();
+    view
+}
+
+/// 새 안테나가 있는 곳에 가서 줍는다.
+fn pick_the_new_one(g: &mut Game) {
+    g.in_cave = g.antenna_place() == Some(AntennaPlace::Cave);
+    g.player.pos.x = g.antenna_here().expect("여기 있다").center().x - PLAYER_WIDTH / 2.0;
+    g.player.pos.y = GROUND_Y - PLAYER_HEIGHT;
+    assert_eq!(g.antenna_hint(), Some(1.0), "삐삐");
+    tap(g);
+    assert!(g.gathering.bag.has_antenna);
+    g.in_cave = false;
+}
+
+#[test]
+fn a_used_antenna_is_gone_everywhere_until_the_morning() {
+    for place in AntennaPlace::ALL {
+        let seed = seed_with(place);
+        let (mut g, _) = used_on_night(seed, 2);
+        assert!(!g.gathering.bag.has_antenna && g.is_waiting_for_new_antenna());
+        // 옛 자리에 서도 다시 나타나지 않고 "삐삐"도 없다
+        go_to_antenna(&mut g, seed);
+        assert_eq!((g.antenna_place(), g.antenna_here(), g.antenna_hint()), (None, None, None), "{place:?}");
+        assert_ne!(g.usable_in_reach(), Some(Usable::Antenna));
+        g.in_cave = false;
+        let view = map_now(&mut g);
+        assert_eq!((view.antenna, view.antenna_place, view.antenna_found), (None, None, false), "{place:?}: 표시가 없다");
+        assert_eq!(view.text(), "내일 아침에 새 안테나가 나와요!");
+        for _ in 0..120 {
+            g.combat.health.stay_safe_for(1.0);
+            g.update(&PlayerInput::default(), FRAME);
+        }
+        assert_eq!((g.antenna_place(), appeared(&g.take_gather_events())), (None, 0), "아침 전에는 안 생긴다");
+        assert!(g.gate_here().is_some(), "문은 그 밤 동안 그대로다");
+    }
+}
+
+#[test]
+fn a_new_antenna_comes_every_morning_in_another_place_and_works_again() {
+    let mut spots = Vec::new();
+    let mut counts = [0u32; 5];
+    for seed in 0..300 {
+        let (mut g, mut last) = used_on_night(seed, 2);
+        for day in 3..=DAYS_TO_CLEAR {
+            let old = g.clock.day_number();
+            let events = until_morning(&mut g);
+            assert_eq!((old + 1, appeared(&events)), (day, 1), "시드 {seed} {day}일째: {events:?}");
+            let place = g.antenna_place().expect("새 안테나");
+            assert_ne!(place, last, "시드 {seed} {day}일째: 바로 전과 같은 구역");
+            counts[place as usize] += 1;
+            let view = map_now(&mut g);
+            assert_eq!((view.antenna_place, view.antenna_found, view.text()), (Some(place), false, MAP_ANTENNA_TEXTS[place as usize]));
+            pick_the_new_one(&mut g);
+            let picked = g.take_gather_events();
+            assert!(picked.iter().any(|e| matches!(e, GatherEvent::AntennaPicked { .. })), "{picked:?}");
+            assert_eq!(g.antenna_how_text(), ANTENNA_HOW_TEXT);
+            assert_eq!(map_now(&mut g).text(), ANTENNA_FOUND_TEXT);
+            if seed == 0 {
+                spots.push(place);
+            }
+            go_to_night(&mut g, day);
+            assert!(g.use_antenna(), "시드 {seed} {day}일째: {:?}", g.why_cant_open_gate());
+            g.take_gather_events();
+            last = place;
+        }
+    }
+    println!("새 안테나 구역별: {counts:?}, 시드 0: {spots:?}");
+    let fair = counts.iter().sum::<u32>() / 5;
+    assert!(counts.iter().all(|n| (fair * 8 / 10..=fair * 12 / 10).contains(n)), "{counts:?}");
+}
+
+/// 부서진 상자는 아침에 돌아온다. 새 안테나는 그 자리에도 놓이지 않는다.
+#[test]
+fn a_new_antenna_is_never_inside_a_box_that_comes_back() {
+    for seed in 0..500 {
+        let (mut g, _) = used_on_night(seed, 2);
+        let boxes: Vec<Rect> = g.boxes.list.iter().map(|b| b.rect).collect();
+        // 상자를 모두 맵에서 뺀다 (부서진 것과 같다)
+        g.world.obstacles.retain(|r| !boxes.contains(r));
+        until_morning(&mut g);
+        if g.antenna_place() == Some(AntennaPlace::Cave) {
+            continue;
+        }
+        let antenna = g.antenna_here().unwrap();
+        assert!(boxes.iter().all(|b| !really_overlaps(*b, antenna)), "시드 {seed}: {antenna:?}");
+    }
+}
+
+#[test]
+fn a_new_antenna_comes_after_staying_in_the_monster_world_until_morning() {
+    let (mut g, last) = used_on_night(1, 2);
+    let door = g.gate_here().unwrap().door().center().x;
+    g.player.pos.x = door - PLAYER_WIDTH / 2.0;
+    tap(&mut g);
+    assert!(g.is_in_monster_world());
+    let events = until_morning(&mut g);
+    assert!(!g.is_in_monster_world());
+    assert!(g.take_monster_world_events().iter().any(|e| matches!(e, MonsterWorldEvent::Returned { .. })));
+    assert_eq!(appeared(&events), 1);
+    assert!(g.antenna_place().is_some_and(|place| place != last));
+}
+
+#[test]
+fn an_antenna_that_was_not_used_stays_and_no_new_one_comes() {
+    // 가방에 있다
+    let mut g = new_game(1);
+    g.missions.turn_off_all();
+    go_to_antenna(&mut g, 1);
+    tap(&mut g);
+    g.in_cave = false;
+    // 맵에 있다
+    let mut on_map = new_game(1);
+    on_map.missions.turn_off_all();
+    let place = on_map.antenna_place();
+    for g in [&mut g, &mut on_map] {
+        g.take_gather_events();
+        go_to_night(g, 1);
+        assert!(!g.use_antenna(), "첫날은 못 쓴다");
+        for _ in 0..2 {
+            assert_eq!(appeared(&until_morning(g)), 0);
+            g.clock.update(DAY_SECONDS);
+        }
+        assert!(!g.is_waiting_for_new_antenna());
+    }
+    assert!(g.gathering.bag.has_antenna && g.antenna_place().is_none());
+    assert_eq!(on_map.antenna_place(), place);
+}
+
+/// 마지막 밤에 쓰면 아침에 클리어라 "내일 아침에"라고 하지 않는다.
+#[test]
+fn the_map_does_not_promise_a_new_antenna_on_the_last_night() {
+    for day in GATE_FIRST_DAY..=DAYS_TO_CLEAR {
+        let (mut g, _) = used_on_night(1, day);
+        let wanted = if day == DAYS_TO_CLEAR { "안테나를 다 썼어요!" } else { "내일 아침에 새 안테나가 나와요!" };
+        assert_eq!(map_now(&mut g).text(), wanted, "{day}일째 밤");
+    }
+}
+
+#[test]
+fn no_new_antenna_after_the_end_and_a_new_game_starts_clean() {
+    // 쓰러졌다
+    let (mut g, _) = used_on_night(1, 2);
+    g.combat.health.lose_from_quiz(1000);
+    g.clock.update(A_DAY);
+    (0..10).for_each(|_| drop(g.update(&PlayerInput::default(), FRAME)));
+    assert_eq!((g.antenna_place(), appeared(&g.take_gather_events())), (None, 0));
+    // 마지막 밤에 쓰고 클리어했다
+    let (mut g, _) = used_on_night(1, DAYS_TO_CLEAR);
+    g.clock.update(g.clock.seconds_left_in_phase() - 0.01);
+    g.combat.health.stay_safe_for(5.0);
+    let cleared = (0..5).flat_map(|_| g.update(&PlayerInput::default(), FRAME)).any(|e| e == GameEvent::GameCleared);
+    assert!(cleared);
+    assert_eq!((g.antenna_place(), appeared(&g.take_gather_events())), (None, 0), "클리어 글과 겹치지 않는다");
+    let g = new_game(1);
+    assert!(!g.is_waiting_for_new_antenna() && !g.gathering.bag.has_antenna);
+    assert_eq!(g.antenna_place(), Some(antenna_of(1).place));
+}
+
+/// 판의 시드는 시작한 시각(밀리초)이다 (main.rs의 `start_play`). 몇 초~몇 분 뒤에 다시 시작해도 구역이 고르고, 이어서 같은 구역도 다섯에 한 번쯤이다.
+#[test]
+fn games_started_close_together_do_not_get_the_same_place() {
+    // 2026-12-27 무렵의 시각
+    const NOW_MS: u64 = 1_798_340_000_000;
+    for step_ms in [1, 16, 1000, 1024, 5_000, 30_000, 60_000, 65_536, 600_000] {
+        let seeds: Vec<u32> = (0..2000u64).map(|i| (NOW_MS + i * step_ms) as u32).collect();
+        let antennas: Vec<Antenna> = seeds.iter().map(|seed| antenna_of(*seed)).collect();
+        let mut counts = [0u32; 5];
+        antennas.iter().for_each(|a| counts[a.place as usize] += 1);
+        let same = antennas.windows(2).filter(|two| two[0].place == two[1].place).count();
+        let close = antennas.windows(2).filter(|two| two[0].place == two[1].place && (two[0].rect.x - two[1].rect.x).abs() < 100.0).count();
+        println!("{step_ms}ms 간격: 구역 {counts:?}, 이어서 같은 구역 {same}/1999, 100픽셀 안 {close}/1999");
+        assert!(counts.iter().all(|n| (320..=480).contains(n)), "{step_ms}ms: {counts:?}");
+        assert!((300..=500).contains(&same), "{step_ms}ms: 이어서 같은 구역 {same}");
+    }
 }
 
 // ---- 켜고 끄기, 시험용으로 앞에 놓기 ----

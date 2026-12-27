@@ -1,4 +1,4 @@
-//! M13 몬스터 세계 시험 (수산나): 도깨비 간격 (BUG-043), 들어가기와 60마리 (US-153), 아침에 돌아오기 (US-157).
+//! M13 몬스터 세계 시험 (수산나): 도깨비 간격 (BUG-043, D142), 들어가기와 60마리 (US-153), 아침에 돌아오기 (US-157).
 
 #[path = "../src/config.rs"]
 mod config;
@@ -41,7 +41,7 @@ fn smallest_gap(g: &Game) -> f32 {
     smallest
 }
 
-// ---- 도깨비 간격 (BUG-043) ----
+// ---- 도깨비 간격 (BUG-043, D142) ----
 
 #[test]
 fn four_dokkaebis_called_at_once_never_look_like_one() {
@@ -51,7 +51,7 @@ fn four_dokkaebis_called_at_once_never_look_like_one() {
         g.world.obstacles.clear();
         for _ in 0..4 {
             assert!(g.spawn_dokkaebi_near_player().is_some());
-            assert!(smallest_gap(&g) >= 60.0, "나오자마자 {}", smallest_gap(&g));
+            assert!(smallest_gap(&g) >= 20.0, "나오자마자 {}", smallest_gap(&g));
             for _ in 0..frames_between {
                 g.update(&PlayerInput::default(), FRAME);
             }
@@ -59,8 +59,9 @@ fn four_dokkaebis_called_at_once_never_look_like_one() {
         for frame in 0..60 * 15 {
             g.update(&PlayerInput::default(), FRAME);
             assert_eq!(g.combat.dokkaebis.list.len(), 4);
-            assert!(smallest_gap(&g) >= 60.0, "{frame}프레임: {}", smallest_gap(&g));
+            assert!(smallest_gap(&g) >= 20.0, "{frame}프레임: {}", smallest_gap(&g));
         }
+        assert!(smallest_gap(&g) < DOKKAEBI_WIDTH / 2.0, "모이면 서로 겹쳐 선다 (D142): {}", smallest_gap(&g));
     }
 }
 
@@ -75,7 +76,7 @@ fn dokkaebis_stopped_by_a_box_do_not_pile_up() {
     }
     for _ in 0..60 * 15 {
         g.update(&PlayerInput::default(), FRAME);
-        assert!(smallest_gap(&g) >= 60.0, "{}", smallest_gap(&g));
+        assert!(smallest_gap(&g) >= 20.0, "{}", smallest_gap(&g));
     }
 }
 
@@ -306,11 +307,39 @@ fn the_crowd_keeps_its_gap_and_at_most_four_clubs_are_up() {
             most_clubs = most_clubs.max(clubs);
             ever_waited |= g.combat.dokkaebis.list.iter().any(|d| d.is_waiting);
             assert!(clubs <= 4, "시드 {seed} {frame}프레임: 방망이 {clubs}개");
-            assert!(smallest_gap(&g) >= 60.0, "시드 {seed} {frame}프레임: {}", smallest_gap(&g));
+            assert!(smallest_gap(&g) >= 20.0, "시드 {seed} {frame}프레임: {}", smallest_gap(&g));
         }
     }
     println!("가장 많이 든 방망이 {most_clubs}");
     assert!(most_clubs >= 2 && ever_waited);
+}
+
+/// 겹쳐 서도 떨지 않는다 (D142): 가만히 서 있는 주인공에게 60마리가 모이는 동안, 걷던 쪽을 바로 뒤집는 도깨비가 없고 끝내 모두 다가와 있다.
+#[test]
+fn the_crowd_comes_close_without_shaking() {
+    let mut g = arrived(1, 2);
+    let x_of = |g: &Game| -> Vec<f32> { g.combat.dokkaebis.list.iter().map(|d| d.pos.x).collect() };
+    let (mut before, mut last_move) = (x_of(&g), vec![(0.0_f32, 0); 60]);
+    let mut turns = 0;
+    for frame in 0..60 * 150 {
+        g.combat.health.stay_safe_for(1.0);
+        g.update(&still(), FRAME);
+        let now = x_of(&g);
+        for i in 0..60 {
+            let moved = shortest_dx(before[i], now[i]);
+            if moved.abs() > 0.05 {
+                if moved * last_move[i].0 < 0.0 && frame - last_move[i].1 < 30 {
+                    turns += 1;
+                }
+                last_move[i] = (moved, frame);
+            }
+        }
+        before = now;
+    }
+    let farthest = g.combat.dokkaebis.list.iter().map(|d| shortest_dx(player_x(&g), d.rect().center().x).abs()).fold(0.0, f32::max);
+    println!("0.5초 안에 뒤집은 수 {turns}, 가장 먼 도깨비 {farthest}");
+    assert_eq!(turns, 0);
+    assert!(farthest < 900.0, "멈춰 버린 도깨비가 있다: {farthest}");
 }
 
 #[test]
@@ -320,14 +349,14 @@ fn only_four_clubs_go_up_even_when_a_heap_surrounds_the_player() {
     let x = player_x(&g);
     g.combat.dokkaebis.list.truncate(6);
     for (i, d) in g.combat.dokkaebis.list.iter_mut().enumerate() {
-        d.pos.x = x - DOKKAEBI_WIDTH / 2.0 + (i as f32 - 2.5) * 30.0;
+        d.pos.x = x - DOKKAEBI_WIDTH / 2.0 + (i as f32 - 2.5) * 10.0;
     }
     for _ in 0..60 * 20 {
         g.combat.health.stay_safe_for(1.0);
         g.update(&still(), FRAME);
         assert!(g.combat.dokkaebis.clubs_up() <= 4);
     }
-    assert!(smallest_gap(&g) >= 60.0, "겹쳐 있던 도깨비들이 떨어졌다: {}", smallest_gap(&g));
+    assert!(smallest_gap(&g) >= 20.0, "겹쳐 있던 도깨비들이 떨어졌다: {}", smallest_gap(&g));
 }
 
 #[test]
@@ -358,6 +387,7 @@ fn all_defeated_is_told_once_and_nobody_comes_back_that_night() {
     g.update(&still(), 0.2);
     g.clock.update(DAY_SECONDS);
     g.update(&still(), FRAME);
+    g.gathering.bag.has_antenna = true; // 아침에 생긴 새 안테나를 주웠다 (D140)
     assert!(g.use_antenna(), "{:?}", g.why_cant_open_gate());
     press_use(&mut g);
     assert!(g.is_in_monster_world());
@@ -519,7 +549,8 @@ fn comes_back_at_six_exactly_once_next_to_where_the_gate_was_opened() {
     assert_eq!((g.clock.day_number(), g.clock.nights_survived()), (3, 2));
     assert_eq!(g.combat.health.hp(), g.combat.health.max_hp());
     assert!(g.combat.dokkaebis.list.is_empty() && g.combat.zombies.list.is_empty(), "도깨비도 밤 몬스터도 없다");
-    assert!(g.gate_here().is_none() && g.gathering.bag.has_antenna);
+    assert!(g.gate_here().is_none() && !g.gathering.bag.has_antenna, "쓴 안테나는 돌아오지 않는다 (D140)");
+    assert!(g.antenna_place().is_some(), "맵에 새 안테나가 생겼다");
     assert_eq!(g.place_name(), g.world.place_name_at(GATE_SPOT));
 }
 

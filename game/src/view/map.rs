@@ -9,7 +9,7 @@ use super::postbox::{draw_window_button, CLOSE_FILL};
 use super::screen::{VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::text::TextPainter;
 use super::touch::glow_pulse;
-use crate::config::{CAVE_ENTRANCE_X, HOLE_LEFT, HOLE_WIDTH, HOUSE_DOOR_X, MAP_WIDTH, PLACE_NAMES, POSTBOX_X, ROCK_STEPS, TREE_BRANCHES};
+use crate::config::{CAVE_ENTRANCE_X, HOLE_LEFT, HOLE_WIDTH, HOUSE_DOOR_X, MAP_ANTENNA_TOMORROW_TEXT, MAP_WIDTH, PLACE_NAMES, POSTBOX_X, ROCK_STEPS, TREE_BRANCHES};
 use crate::logic::postbox::MapView;
 use macroquad::prelude::*;
 
@@ -23,6 +23,8 @@ pub const TITLE_TEXT: &str = "지도";
 /// 아이 그림처럼 네모 칸 안에 쓰는 "안테나는 ○○에 있어요!"
 const WORDS: Rect = Rect::new(164.0, 30.0, 566.0, 68.0);
 pub const WORDS_SIZE: f32 = 42.0;
+/// "내일 아침에 새 안테나가 나와요!"는 길어서 칸에 맞게 조금 작다 (US-163)
+pub const LONG_WORDS_SIZE: f32 = 36.0;
 /// 그림지도 한 줄. 왼쪽 끝이 맵의 왼쪽 끝, 오른쪽 끝이 맵의 오른쪽 끝이다.
 const STRIP: Rect = Rect::new(66.0, 118.0, 828.0, 316.0);
 /// 그림의 땅 (이 아래는 흙이고 점이 놓인다)
@@ -56,6 +58,15 @@ const GROUNDS: [Color; 4] =
 
 pub fn close_pressed(point: Vec2) -> bool {
     CLOSE.contains(point)
+}
+
+/// 위쪽 칸에 쓰는 글의 크기.
+fn words_size(words: &str) -> f32 {
+    if words == MAP_ANTENNA_TOMORROW_TEXT {
+        LONG_WORDS_SIZE
+    } else {
+        WORDS_SIZE
+    }
 }
 
 /// 맵 자리(0 왼쪽 끝 ~ 1 오른쪽 끝) → 화면 x.
@@ -187,7 +198,8 @@ pub fn draw_map(text: &TextPainter, view: &MapView, antenna: &AntennaArt, touch_
     text.centered(TITLE_TEXT, 104.0, 82.0, TITLE_SIZE, WHITE);
     draw_rectangle(WORDS.x, WORDS.y, WORDS.w, WORDS.h, WHITE);
     draw_rectangle_lines(WORDS.x, WORDS.y, WORDS.w, WORDS.h, 8.0, LINE);
-    text.plain_zoomed(view.text(), WORDS.center().x, WORDS.center().y + WORDS_SIZE * 0.36, WORDS_SIZE, 1.0, LINE, BLANK);
+    let size = words_size(view.text());
+    text.plain_zoomed(view.text(), WORDS.center().x, WORDS.center().y + size * 0.36, size, 1.0, LINE, BLANK);
     draw_window_button(text, CLOSE, "닫기", CLOSE_FILL, (!touch_mode).then_some("Esc"));
 
     draw_places(text);
@@ -216,7 +228,7 @@ pub fn draw_map(text: &TextPainter, view: &MapView, antenna: &AntennaArt, touch_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{ANTENNA_FOUND_TEXT, MAP_ANTENNA_TEXTS};
+    use crate::config::{ANTENNA_FOUND_TEXT, MAP_ANTENNA_ALL_USED_TEXT, MAP_ANTENNA_TEXTS};
     use crate::logic::antenna::AntennaPlace;
     use crate::logic::character::CharacterKind;
     use crate::logic::game::Game;
@@ -253,6 +265,21 @@ mod tests {
     }
 
     #[test]
+    fn after_using_the_antenna_the_map_has_no_mark_until_the_new_one_comes() {
+        let mut g = Game::new(CharacterKind::Niro, 7);
+        assert!(g.put_map_in_bag() && g.go_to_gate_night_with_antenna() && g.use_antenna() && g.open_map());
+        let view = g.map_view().expect("펴져 있다");
+        assert_eq!((view.antenna, view.antenna_found, view.text()), (None, false, MAP_ANTENNA_TOMORROW_TEXT));
+        g.close_map();
+        g.clock.update(g.clock.seconds_left_in_phase() + 0.01);
+        g.update(&crate::logic::player::PlayerInput::default(), 1.0 / 60.0);
+        assert!(g.open_map());
+        let view = g.map_view().expect("펴져 있다");
+        assert!(view.antenna.is_some() && !view.antenna_found, "새 안테나 그림이 다시 나온다");
+        assert_eq!(view.text(), MAP_ANTENNA_TEXTS[view.antenna_place.expect("구역") as usize]);
+    }
+
+    #[test]
     fn dot_wraps_around_the_ring_and_stays_on_the_map() {
         let mut g = with_map(3);
         for (x, expected) in [(-30.0, MAP_WIDTH - 30.0), (MAP_WIDTH + 50.0, 50.0), (0.0, 0.0), (MAP_WIDTH - 1.0, MAP_WIDTH - 1.0)] {
@@ -279,8 +306,8 @@ mod tests {
         const { assert!(ANTENNA_Y - LIGHT_RADIUS - 9.0 > NAME_BASELINE, "이름을 안 가린다") };
         const { assert!(ME_BASELINE < STRIP.y + STRIP.h) };
         assert!(!CLOSE.overlaps(&WORDS) && !CLOSE.overlaps(&STRIP) && WORDS.bottom() < STRIP.y);
-        for words in MAP_ANTENNA_TEXTS.iter().chain(&[ANTENNA_FOUND_TEXT]) {
-            let w: f32 = words.chars().map(|c| if c.is_ascii() { 0.4 } else { 1.0 }).sum::<f32>() * WORDS_SIZE;
+        for words in MAP_ANTENNA_TEXTS.iter().chain(&[ANTENNA_FOUND_TEXT, MAP_ANTENNA_TOMORROW_TEXT, MAP_ANTENNA_ALL_USED_TEXT]) {
+            let w: f32 = words.chars().map(|c| if c.is_ascii() { 0.4 } else { 1.0 }).sum::<f32>() * words_size(words);
             assert!(w <= WORDS.w - 16.0, "{words} {w}");
         }
         assert!(close_pressed(CLOSE.center()) && !close_pressed(STRIP.center()));

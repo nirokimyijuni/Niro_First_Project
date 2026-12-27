@@ -369,8 +369,8 @@ pub fn sfx_for_gather_event(event: &GatherEvent) -> Option<Sfx> {
         GatherEvent::CraftingOpened => Some(Sfx::WindowOpen),
         GatherEvent::AntennaPicked { .. } | GatherEvent::LetterReceived => Some(Sfx::ItemPickup),
         GatherEvent::CaveClosed => None,
-        // 저승문 소리는 아이에게 물어볼 것이다 (US-152)
-        GatherEvent::GateOpened { .. } | GatherEvent::GateClosed { .. } => None,
+        // 저승문과 새 안테나 소리는 아이에게 물어볼 것이다 (US-152, US-163)
+        GatherEvent::AntennaAppeared | GatherEvent::GateOpened { .. } | GatherEvent::GateClosed { .. } => None,
     }
 }
 

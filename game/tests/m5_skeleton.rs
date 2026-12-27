@@ -760,15 +760,17 @@ fn half_skeleton_never_shoots() {
     assert!(c.skeletons.projectiles.is_empty());
 }
 
+/// D141: 겹쳐 있어도 손은 5초에 한 번만 닿고, 스켈레톤은 그대로 서 있다.
 #[test]
-fn touching_is_checked_before_the_hand_so_the_hand_misses_on_contact() {
+fn a_half_skeleton_on_the_body_uses_its_hand_once_in_5_seconds() {
     let w = flat_world();
     let player = player_at(300.0);
     let mut c = night_with(player.x + 10.0, SkeletonStage::Half);
-    let events = c.update(FRAME, true, player, &w);
-    assert_eq!(count(&events, |e| matches!(e, CombatEvent::SkeletonHandHit { .. })), 0);
-    assert_eq!(hurts(&events), 0);
-    assert!(c.skeletons.list.is_empty());
+    let events = run(&mut c, PLAYER_HURT_INVINCIBLE_SECONDS - 0.2, true, player, &w);
+    assert_eq!(count(&events, |e| matches!(e, CombatEvent::SkeletonHandHit { .. })), 1);
+    assert_eq!(hurts(&events), 1);
+    assert_eq!(c.health.hp(), PLAYER_START_HP - SKELETON_HALF_ATTACK);
+    assert_eq!(c.skeletons.list.len(), 1);
 }
 
 /// 몸 사이가 `gap`인 자리에 절반 스켈레톤을 세운다. 한 프레임만 보면 걸어서 달라지지 않는다.
@@ -812,7 +814,7 @@ fn hand_waits_for_the_5_second_safety() {
     let mut hand_hits = 0;
     let mut hurt = 0;
     for _ in 0..((PLAYER_HURT_INVINCIBLE_SECONDS - 0.2) / FRAME) as usize {
-        // 걸어와 닿아서 쓰러지지 않게 자리를 지킨다.
+        // 걸어오지 않게 자리를 지킨다.
         c.skeletons.list.truncate(1);
         c.zombies.list.clear();
         c.skeletons.list[0].pos.x = player.x + player.w + SKELETON_HAND_RANGE - 5.0;
@@ -824,7 +826,7 @@ fn hand_waits_for_the_5_second_safety() {
 }
 
 #[test]
-fn running_in_gets_one_hand_hit_then_contact_defeats_the_skeleton() {
+fn running_through_gets_one_hand_hit_and_the_skeleton_stays() {
     let w = flat_world();
     let mut c = night_with(500.0, SkeletonStage::Half);
     let mut player = player_at(300.0);
@@ -833,27 +835,24 @@ fn running_in_gets_one_hand_hit_then_contact_defeats_the_skeleton() {
         player.x += PLAYER_WALK_SPEED * FRAME;
         c.zombies.list.clear();
         all.extend(c.update(FRAME, true, player, &w));
-        if c.skeletons.list.is_empty() {
-            break;
-        }
     }
+    assert!(player.x > c.skeletons.list[0].rect().right(), "몸을 지나 반대쪽으로 나왔다");
     assert_eq!(count(&all, |e| matches!(e, CombatEvent::SkeletonHandHit { .. })), 1);
-    assert_eq!(count(&all, |e| matches!(e, CombatEvent::SkeletonDefeated { .. })), 1);
+    assert_eq!(count(&all, |e| matches!(e, CombatEvent::SkeletonDefeated { .. })), 0);
     assert_eq!(c.health.hp(), PLAYER_START_HP - SKELETON_HALF_ATTACK);
-    assert_eq!(c.experience, EXPERIENCE_PER_DEFEAT);
+    assert_eq!(c.experience, 0);
 }
 
 #[test]
-fn running_in_while_safe_or_dropping_from_above_avoids_the_hand() {
+fn the_hand_does_not_reach_above_the_head_but_does_after_landing() {
     let w = flat_world();
-    // 머리 위에서는 손이 안 닿고, 내려앉으면 몸이 먼저 닿는다.
     let mut c = night_with(300.0, SkeletonStage::Half);
     let above = Rect::new(300.0, GROUND_Y - SKELETON_HEIGHT - PLAYER_HEIGHT - 1.0, PLAYER_WIDTH, PLAYER_HEIGHT);
     assert_eq!(hurts(&c.update(FRAME, true, above, &w)), 0);
     let landed = Rect { y: above.y + 10.0, ..above };
     let events = c.update(FRAME, true, landed, &w);
-    assert_eq!(hurts(&events), 0);
-    assert_eq!(count(&events, |e| matches!(e, CombatEvent::SkeletonDefeated { .. })), 1);
+    assert_eq!(hurts(&events), 1, "D141: 내려앉아도 쓰러지지 않으니 손이 닿는다");
+    assert_eq!(count(&events, |e| matches!(e, CombatEvent::SkeletonDefeated { .. })), 0);
 }
 
 #[test]
@@ -934,13 +933,14 @@ fn touching_a_skeleton_cannot_bring_down_a_weak_player() {
     }
     assert_eq!(c.health.hp(), 1);
     c.update(PLAYER_HURT_INVINCIBLE_SECONDS + 0.1, false, player, &w);
-    c.skeletons.list.push(Skeleton::new(player.x, GROUND_Y, SkeletonStage::Half));
-    c.skeletons.list.push(Skeleton::new(player.x, GROUND_Y, SkeletonStage::Half));
+    // 절반 스켈레톤은 손이 있어서 뺀다 (손은 닿는 것과 다른 규칙이다)
+    c.skeletons.list.push(Skeleton::new(player.x, GROUND_Y, SkeletonStage::Normal));
+    c.skeletons.list.push(Skeleton::new(player.x, GROUND_Y, SkeletonStage::Full));
     let events = c.update(FRAME, true, player, &w);
     assert_eq!(hurts(&events), 0);
     assert_eq!(c.health.hp(), 1);
     assert!(!c.health.is_down());
-    assert!(c.skeletons.list.is_empty());
+    assert_eq!(c.skeletons.list.len(), 2, "닿아도 쓰러지지 않는다 (D141)");
 }
 
 #[test]
@@ -1003,44 +1003,111 @@ fn level_up_never_happens_after_going_down() {
     assert_eq!((c.level, c.health.hp()), (1, 0), "쓰러지면 레벨도 체력도 그대로다");
 }
 
-// ---- 아이가 정한 규칙: 몸으로 닿으면 스켈레톤이 쓰러진다 ----
+// ---- D141: 스켈레톤은 몸에 닿아도 쓰러지지 않고, 닿아서는 주인공도 다치지 않는다 (D46을 바꿈) ----
 
 #[test]
-fn touching_any_skeleton_defeats_it_for_one_experience_without_hurting_the_player() {
+fn touching_any_skeleton_neither_defeats_it_nor_hurts_the_player() {
     for stage in [SkeletonStage::Normal, SkeletonStage::Half, SkeletonStage::Full] {
         let w = flat_world();
         let player = player_at(300.0);
         let mut c = empty_night();
         c.skeletons.list.push(Skeleton::new(player.x + 10.0, GROUND_Y, stage));
-        let events = c.update(FRAME, true, player, &w);
-        assert_eq!(count(&events, |e| matches!(e, CombatEvent::SkeletonDefeated { .. })), 1, "{stage:?}");
-        assert_eq!(count(&events, |e| matches!(e, CombatEvent::SkeletonHandHit { .. })), 0, "손보다 먼저다");
-        assert_eq!(count(&events, |e| matches!(e, CombatEvent::PlayerHurt { .. })), 0);
-        assert!(c.skeletons.list.is_empty());
-        assert_eq!(c.experience, EXPERIENCE_PER_DEFEAT);
-        assert_eq!(c.health.hp(), PLAYER_START_HP);
+        if stage == SkeletonStage::Half {
+            c.health.stay_safe_for(2.0); // 손 공격은 빼고 닿는 것만 본다
+        }
+        let events = run(&mut c, 0.5, true, player, &w);
+        assert_eq!(count(&events, |e| matches!(e, CombatEvent::SkeletonDefeated { .. })), 0, "{stage:?}");
+        assert_eq!(hurts(&events), 0, "{stage:?}");
+        assert_eq!((c.skeletons.list.len(), c.experience, c.health.hp()), (1, 0, PLAYER_START_HP), "{stage:?}");
     }
 }
 
 #[test]
-fn skeleton_just_beside_the_player_is_not_defeated() {
-    let w = flat_world();
-    let player = player_at(300.0);
-    let mut c = empty_night();
-    c.skeletons.list.push(Skeleton::new(player.x + PLAYER_WIDTH, GROUND_Y, SkeletonStage::Normal));
-    c.update(0.0, true, player, &w);
-    assert_eq!(c.skeletons.list.len(), 1, "선으로만 닿은 것은 닿은 게 아니다");
+fn a_skeleton_on_the_body_can_be_hit_by_facing_it() {
+    for stage in [SkeletonStage::Normal, SkeletonStage::Half, SkeletonStage::Full] {
+        for x in [-40.0_f32, -10.0, -1.0, 0.0, 1.0, 10.0, 40.0] {
+            let player = player_at(300.0);
+            let mut c = night_with(player.x + x, stage);
+            let facing = if x < 0.0 { Facing::Left } else { Facing::Right };
+            for _ in 0..3 {
+                hands_attack(&mut c, player, facing);
+            }
+            assert!(c.skeletons.list.is_empty(), "{stage:?} {x}픽셀");
+        }
+    }
 }
 
+/// 절반 스켈레톤은 걸어와 몸 가운데에 겹친다. 떨지 않고 멈춰 서 있고, 어느 쪽을 보고 때려도 맞는다. (끝이 이어진 긴 맵의 여러 자리에서)
 #[test]
-fn touching_a_skeleton_can_level_up() {
+fn a_half_skeleton_that_walked_onto_the_player_stands_still_and_can_be_hit_from_both_sides() {
+    let w = World { obstacles: vec![], ..World::long_map(SEED) };
+    let mut spots = 0;
+    for i in 0..60 {
+        let x = i as f32 * 63.7 + 0.3;
+        // 몬스터는 구멍을 못 건너니 구멍 둘레는 뺀다
+        if (x - (HOLE_LEFT + HOLE_WIDTH / 2.0)).abs() < 250.0 {
+            continue;
+        }
+        spots += 1;
+        let player = Rect::new(w.wrap_x(x), w.ground_y - PLAYER_HEIGHT, PLAYER_WIDTH, PLAYER_HEIGHT);
+        let start = if i % 2 == 0 { 100.0 } else { -100.0 };
+        for facing in [Facing::Right, Facing::Left] {
+            let mut c = Combat::new(SEED);
+            c.skeletons.list.push(Skeleton::new(w.wrap_x(x + start), w.ground_y, SkeletonStage::Half));
+            c.health.stay_safe_for(60.0);
+            run(&mut c, 6.0, false, player, &w);
+            let settled = c.skeletons.list[0].pos.x;
+            for _ in 0..120 {
+                c.update(FRAME, false, player, &w);
+                let moved = (c.skeletons.list[0].pos.x - settled).abs();
+                assert!(moved < 0.01, "자리 {x}: 떨림 {moved}");
+            }
+            assert!(!hands_attack(&mut c, player, facing).is_empty(), "자리 {x} {facing:?}: 안 맞는다");
+        }
+    }
+    assert!(spots > 40, "{spots}");
+}
+
+/// 겹쳐 서 있으면 화살·총이든 손이든 매 프레임 다치지 않고 5초에 한 번까지다.
+#[test]
+fn standing_on_a_skeleton_hurts_at_most_once_in_5_seconds() {
     let w = flat_world();
-    let player = player_at(300.0);
-    let mut c = empty_night();
-    c.experience = EXPERIENCE_PER_LEVEL - 1;
-    c.skeletons.list.push(Skeleton::new(player.x, GROUND_Y, SkeletonStage::Half));
-    let events = c.update(FRAME, true, player, &w);
-    assert!(events.contains(&CombatEvent::LevelUp { level: 2 }));
+    for stage in [SkeletonStage::Normal, SkeletonStage::Half, SkeletonStage::Full] {
+        for x in [-10.0, 0.0, 10.0] {
+            let player = player_at(300.0);
+            let mut c = empty_night();
+            c.skeletons.list.push(Skeleton::new(player.x + x, GROUND_Y, stage));
+            let mut hurt_times: Vec<f32> = Vec::new();
+            for frame in 0..60 * 12 {
+                c.zombies.list.clear();
+                c.skeletons.list.truncate(1);
+                if hurts(&c.update(FRAME, true, player, &w)) > 0 {
+                    hurt_times.push(frame as f32 * FRAME);
+                }
+            }
+            assert!(hurt_times.windows(2).all(|t| t[1] - t[0] > PLAYER_HURT_INVINCIBLE_SECONDS - 0.05), "{stage:?} {x}: {hurt_times:?}");
+        }
+    }
+}
+
+/// 스켈레톤은 주인공을 막지 않는다: 여러 마리가 겹쳐 있어도 똑같이 걸어 나온다 (상자 옆 구석에서도).
+#[test]
+fn skeletons_never_block_or_trap_the_player() {
+    let walked_to = |many: usize| {
+        let mut g = m1_game(CharacterKind::Niro);
+        g.missions.turn_off_all();
+        let box_ = g.world.obstacles[0];
+        g.player.pos = macroquad::math::vec2(box_.x + box_.w, GROUND_Y - PLAYER_HEIGHT);
+        for i in 0..many {
+            g.combat.skeletons.list.push(Skeleton::new(g.player.pos.x + i as f32 * 12.0, GROUND_Y, SkeletonStage::Half));
+        }
+        for _ in 0..30 {
+            g.combat.health.stay_safe_for(1.0);
+            g.update(&PlayerInput { right: true, ..Default::default() }, FRAME);
+        }
+        g.player.pos.x
+    };
+    assert_eq!(walked_to(4), walked_to(0));
 }
 
 #[test]

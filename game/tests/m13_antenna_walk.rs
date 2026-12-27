@@ -51,7 +51,7 @@ fn antenna_can_be_reached_on_foot_from_the_start_in_the_first_day() {
     let mut counts = [0; 5];
     let mut longest = 0.0_f32;
     for seed in 0..WALK_SEEDS {
-        let antenna = Antenna::on_new_map(&World::long_map(seed), &World::cave(), seed);
+        let antenna = Antenna::at_random_spot(&World::long_map(seed), &World::cave(), None, &mut Antenna::dice(seed));
         for right in [true, false] {
             let mut g = Game::new(CharacterKind::Niro, seed);
             g.turn_on_antenna();

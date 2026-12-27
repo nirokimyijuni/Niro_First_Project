@@ -162,6 +162,8 @@ pub const ZOMBIE_HIT_FLASH_SECONDS: f32 = 0.2;
 
 /// US-040 플레이어 앞쪽으로 공격이 닿는 거리 (픽셀). 수산나가 정한 처음 값.
 pub const PLAYER_ATTACK_RANGE: f32 = 60.0;
+/// 몸 가운데끼리 이만큼 안이면 딱 겹친 것으로 치고, 어느 쪽을 보고 때려도 맞는다 (픽셀). 소수점 오차로 안 맞지 않게 한다 (D141).
+pub const PLAYER_ATTACK_SAME_SPOT: f32 = 1.0;
 /// US-041 맞은 뒤 다시 맞지 않는 시간 (초). 아이가 정한 임시 값이고 실제 시간이다. 시민의 펑도 같다.
 pub const PLAYER_HURT_INVINCIBLE_SECONDS: f32 = 5.0;
 
@@ -264,8 +266,8 @@ pub const DOKKAEBI_CLUB_REST_SECONDS: f32 = 1.2;
 pub const DOKKAEBI_COIN_DROP: u32 = 1;
 /// `?qa`로 해변에 불러낼 수 있는 도깨비 수. 몬스터 세계는 `MONSTER_WORLD_DOKKAEBI_COUNT`마리다.
 pub const DOKKAEBI_MAX_ON_SCREEN: usize = 4;
-/// 도깨비끼리 몸 가운데가 적어도 이만큼 떨어져 있다 (픽셀, BUG-043). 몸 폭(54)보다 넓어서 몇 마리인지 보인다.
-pub const DOKKAEBI_MIN_GAP: f32 = 60.0;
+/// 도깨비끼리 몸 가운데가 적어도 이만큼 떨어져 있다 (픽셀, D142, 임시). 몸 폭(54)보다 좁아서 겹쳐 서지만, 조금씩 어긋나 몇 마리인지 보인다.
+pub const DOKKAEBI_MIN_GAP: f32 = 20.0;
 /// 도깨비가 스스로 맞추는 간격에 더하는 여유 (픽셀). 소수점 오차로 `DOKKAEBI_MIN_GAP` 안에 들어가지 않게 한다.
 pub const DOKKAEBI_GAP_SPARE: f32 = 1.0;
 /// 동시에 방망이를 들 수 있는 도깨비 수 (D128, 임시). 나머지는 가까이에서 기다린다.
@@ -846,6 +848,8 @@ pub const ANTENNA_BUTTON_TEXT: &str = "줍기";
 pub const ANTENNA_FOUND_TEXT: &str = "안테나를 찾았어요!";
 /// 그다음에 한 번 이어지는 글 (US-162): 무엇을 하면 되는지
 pub const ANTENNA_HOW_TEXT: &str = "밤에 가방에서 안테나를 써 보세요!";
+/// 안테나를 쓴 다음 날 아침 새 안테나가 생겼을 때 글 (US-163, D140, 임시)
+pub const ANTENNA_NEW_TEXT: &str = "새 안테나가 나타났어요!";
 /// 아직 문을 열 수 없는 날(`GATE_FIRST_DAY` 전)에 주웠을 때는 이 글이다. 어느 글인지는 `Game::antenna_how_text`가 고른다.
 pub const ANTENNA_HOW_FIRST_DAY_TEXT: &str = "내일 밤에 가방에서 안테나를 써 보세요!";
 
@@ -875,6 +879,10 @@ pub const MAP_ANTENNA_TEXTS: [&str; 5] = [
     "안테나는 집 근처에 있어요!",
     "안테나는 동굴에 있어요!",
 ];
+/// 안테나를 쓴 뒤 다음 날 아침까지 지도에 나오는 글 (US-163, D140, 임시)
+pub const MAP_ANTENNA_TOMORROW_TEXT: &str = "내일 아침에 새 안테나가 나와요!";
+/// 마지막 밤(`DAYS_TO_CLEAR`일째)에 썼을 때의 지도 글. 아침이면 클리어라 새 안테나가 없다 (임시)
+pub const MAP_ANTENNA_ALL_USED_TEXT: &str = "안테나를 다 썼어요!";
 /// 지도를 펼 수 없을 때 글
 pub const MAP_IN_MONSTER_WORLD_TEXT: &str = "여기서는 지도를 볼 수 없어요";
 pub const MAP_NO_MAP_TEXT: &str = "우체통 편지를 먼저 읽어요";
@@ -1051,7 +1059,7 @@ pub const USE_ALREADY_WEARING_TEXT: &str = "벌써 입고 있어요";
 pub const SHOP_BETTER_ARMOR_ON_TEXT: &str = "지금 갑옷이 더 좋아요";
 pub const DIA_RARELITE_ARMOR_GOT_TEXT: &str = "다이아레어라이트 갑옷을 얻었어요!";
 
-// ---- M13 도깨비 상점 (US-160·161, D135. 300초와 "때려도 안 풀림"은 확정, 나머지는 임시) ----
+// ---- M13 도깨비 상점 (US-160·161, D135. 감투 30초(D139)와 "때려도 안 풀림"은 확정, 나머지는 임시) ----
 
 /// 도깨비 상점 곳의 왼쪽 끝에서 상점 문 가운데까지 (픽셀). 문 크기와 닿는 거리는 집 문(`HOUSE_DOOR_*`)과 같다.
 pub const DOKKAEBI_SHOP_DOOR_X: f32 = 470.0;
@@ -1065,9 +1073,9 @@ pub const PLAYER_CLUB_RANGE: f32 = AXE_RANGE;
 pub const PLAYER_CLUB_COINS: u32 = 10;
 /// 도깨비 감투: 쓰면 몬스터가 이만큼(실제 초) 주인공을 못 본다. 빨리감기와 상관없다.
 pub const DOKKAEBI_HAT_NAME: &str = "도깨비 감투";
-pub const DOKKAEBI_HAT_HELP_TEXT: &str = "5분 동안 몬스터가 못 봐요. 도깨비도 안 와요";
+pub const DOKKAEBI_HAT_HELP_TEXT: &str = "30초 동안 몬스터가 못 봐요. 도깨비도 안 와요";
 pub const DOKKAEBI_HAT_PRICE: u32 = 2000;
-pub const DOKKAEBI_HAT_SECONDS: f32 = 300.0;
+pub const DOKKAEBI_HAT_SECONDS: f32 = 30.0;
 /// 끝나기 이만큼(실제 초) 전에 미리 알려 준다.
 pub const DOKKAEBI_HAT_WARNING_SECONDS: f32 = 10.0;
 pub const DOKKAEBI_HAT_ON_TEXT: &str = "스르륵! 이제 몬스터가 못 봐요";

@@ -34,8 +34,11 @@ const GO_HOME_SECONDS: f32 = 150.0;
 /// 한 판을 하면서 적어 둔 것.
 #[derive(Debug, Default)]
 struct Diary {
+    /// 처음 주운 날
     antenna_picked_day: Option<u32>,
-    /// 안테나를 주울 때 밤이었는지
+    /// 주운 안테나 수. 문을 열 때마다 사라져서 다시 찾는다 (D140)
+    antennas_picked: u32,
+    /// 처음 주울 때 밤이었는지
     antenna_picked_at_night: bool,
     /// 처음 들어간 밤, 18:00부터 들어갈 때까지 시계가 간 실제 초 (퀴즈가 떠 있는 동안은 시계가 멈춘다)
     first_entry: Option<(u32, f32)>,
@@ -81,8 +84,11 @@ impl Robot {
         self.g.update_with_time_scale(&input, FRAME, scale);
         for event in self.g.take_gather_events() {
             if matches!(event, GatherEvent::AntennaPicked { .. }) {
-                self.diary.antenna_picked_day = Some(self.g.clock.day_number());
-                self.diary.antenna_picked_at_night = self.g.clock.is_night();
+                self.diary.antennas_picked += 1;
+                if self.diary.antenna_picked_day.is_none() {
+                    self.diary.antenna_picked_day = Some(self.g.clock.day_number());
+                    self.diary.antenna_picked_at_night = self.g.clock.is_night();
+                }
             }
         }
         for event in self.g.take_monster_world_events() {
@@ -308,7 +314,7 @@ fn a_new_game_goes_through_the_monster_world_to_the_clear_without_qa() {
         println!("시드 {seed}: {diary:?} 코인 {} 레벨 {}", g.wallet.coins(), g.combat.level);
         assert!(g.is_cleared(), "시드 {seed}: {}일째 쓰러짐 {diary:?}", g.clock.day_number());
         assert!(g.clock.nights_survived() >= DAYS_TO_CLEAR);
-        assert!(diary.antenna_picked_day.is_some() && g.gathering.bag.has_antenna, "시드 {seed}");
+        assert!(diary.antennas_picked >= diary.entered && diary.entered > 1, "시드 {seed}: 밤마다 새로 찾았다 (D140) {diary:?}");
         assert!(diary.first_entry.is_some_and(|(day, _)| day >= GATE_FIRST_DAY), "시드 {seed}: {diary:?}");
         assert!(diary.finished_nights > 0 && diary.left_by_gate > 0, "시드 {seed}: {diary:?}");
         assert!(diary.club_bought_day.is_some() && g.weapons.has(Weapon::DokkaebiClub), "시드 {seed}: {diary:?}");
@@ -323,13 +329,13 @@ fn nothing_is_left_when_a_new_game_starts() {
     let mut robot = Robot::new(seed, true).play_until(|r| r.diary.left_by_gate > 0);
     robot.g.gathering.bag.cubes += 1;
     let g = &robot.g;
-    assert!(!g.is_over() && g.gathering.bag.has_antenna && g.weapons.has(Weapon::DokkaebiClub));
+    assert!(!g.is_over() && g.is_waiting_for_new_antenna() && g.weapons.has(Weapon::DokkaebiClub));
     assert!(g.shop.hats() > 0 && g.shop.armor().is_some() && g.gate_here().is_some());
 
     // "다시 하기"와 "처음으로"는 `Game::new`로 판을 새로 만든다 (main.rs의 play_scene)
     let mut g = Game::new(CharacterKind::Niro, seed);
     let bag = &g.gathering.bag;
-    assert!(!bag.has_antenna);
+    assert!(!bag.has_antenna && !g.is_waiting_for_new_antenna());
     assert_eq!((bag.cubes, bag.caught_dokkaebis, bag.dia_rarelite_armors), (0, 0, 0));
     assert!(!g.weapons.has(Weapon::DokkaebiClub) && g.shop.hats() == 0 && !g.is_hidden_from_monsters() && g.shop.armor().is_none());
     assert!(g.gate_here().is_none() && g.return_gate_here().is_none() && g.cubes_here().is_empty() && g.rain_ores_here().is_empty());
@@ -468,6 +474,70 @@ fn measure_seeking_without_knowing() {
     println!("그중 동굴: 1일째 {}, 2일째 {}, 그 뒤나 못 찾음 {}", cave(|d| *d == Some(1)), cave(|d| *d == Some(2)), cave(|d| d.is_none_or(|d| d > 2)));
 }
 
+/// 멈추지 않고 가장 가까운 몬스터 몸속까지 걸어가며 때리는 아이가 첫 두 밤에 얼마나 쓰러지는지.
+/// `old_touch`면 옛 규칙(D46: 닿은 스켈레톤이 쓰러지고 경험치를 준다)을 흉내 낸다 (D141로 뺀 것과 비교하려고).
+#[test]
+#[ignore = "숫자를 재는 시험. 필요할 때만 --ignored --nocapture"]
+fn measure_a_child_who_walks_into_skeletons() {
+    const SEEDS: u32 = 300;
+    for old_touch in [true, false] {
+        let (mut down, mut hurts, mut levels, mut fell_by_touch) = ([0, 0, 0], 0, 0, 0);
+        for seed in 0..SEEDS {
+            let mut g = Game::new(CharacterKind::Niro, seed);
+            g.missions.turn_off_all();
+            let mut last_x = f32::NAN;
+            for frame in 0..60 * 60 * 20 {
+                if g.is_over() || g.clock.day_number() > 2 {
+                    break;
+                }
+                if g.math.is_open() {
+                    g.math.answer_right();
+                }
+                let body = g.player.rect();
+                if old_touch {
+                    let before = g.combat.skeletons.list.len();
+                    g.combat.skeletons.list.retain(|s| !logic::world::really_overlaps(s.rect(), body));
+                    for _ in g.combat.skeletons.list.len()..before {
+                        fell_by_touch += 1;
+                        g.combat.experience += EXPERIENCE_PER_DEFEAT;
+                        if g.combat.experience >= EXPERIENCE_PER_LEVEL {
+                            g.combat.experience -= EXPERIENCE_PER_LEVEL;
+                            g.combat.level_up();
+                        }
+                    }
+                }
+                let zombies = g.combat.zombies.list.iter().map(|z| z.rect().center().x);
+                let monsters = zombies.chain(g.combat.skeletons.list.iter().map(|s| s.rect().center().x));
+                let near = monsters.map(|x| shortest_dx(body.center().x, x)).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0);
+                let walks = near.abs() > 10.0;
+                let input = PlayerInput { left: walks && near < 0.0, right: walks && near > 0.0, jump_pressed: walks && (body.x - last_x).abs() < 0.5, attack_pressed: frame % 20 == 0 };
+                last_x = body.x;
+                let scale = g.time_scale(true);
+                let events = g.update_with_time_scale(&input, FRAME, scale);
+                hurts += events.iter().filter(|e| matches!(e, logic::game::GameEvent::Combat(logic::combat::CombatEvent::PlayerHurt { .. }))).count();
+            }
+            if g.is_over() {
+                down[(g.clock.day_number() as usize).min(2)] += 1;
+            }
+            levels += g.combat.level;
+        }
+        println!(
+            "해변에서 걸어 들어가는 아이, 옛 규칙 {old_touch}: 1일째 쓰러짐 {}/{SEEDS}, 2일째 {}, 다친 횟수 한 판에 {:.1}, 레벨 {:.1}, 닿아서 쓰러진 스켈레톤 한 판에 {:.1}",
+            down[1], down[2], hurts as f32 / SEEDS as f32, levels as f32 / SEEDS as f32, fell_by_touch as f32 / SEEDS as f32
+        );
+    }
+}
+
+/// 몬스터 세계에 안 가는 로봇이 1일째와 2일째에 얼마나 쓰러지는지 (D141로 스켈레톤이 닿아도 안 쓰러지게 되어 잰다).
+#[test]
+#[ignore = "숫자를 재는 시험. 필요할 때만 --ignored --nocapture"]
+fn measure_the_first_two_nights_on_the_beach() {
+    const SEEDS: u32 = 300;
+    let robots: Vec<Robot> = (0..SEEDS).map(|seed| Robot::new(seed, false).play_until(|r| r.g.clock.day_number() > 2)).collect();
+    let down_on = |day: u32| robots.iter().filter(|r| r.g.is_over() && r.g.clock.day_number() == day).count();
+    println!("해변 {SEEDS}판: 1일째 쓰러짐 {}, 2일째 쓰러짐 {}, 레벨 {:.1}", down_on(1), down_on(2), average(robots.iter().map(|r| r.g.combat.level)));
+}
+
 #[test]
 #[ignore = "숫자를 재는 시험. 필요할 때만 --ignored --nocapture"]
 fn measure_whole_games_with_and_without_the_monster_world() {
@@ -477,7 +547,7 @@ fn measure_whole_games_with_and_without_the_monster_world() {
         let cleared = robots.iter().filter(|r| r.g.is_cleared()).count();
         let down: Vec<u32> = robots.iter().filter(|r| !r.g.is_cleared()).map(|r| r.g.clock.day_number()).collect();
         println!(
-            "몬스터 세계 {goes}: 클리어 {cleared}/{}, 쓰러진 날 {down:?}, 점수 {:.0} (주운 코인 {:.0}, 몬스터 {:.0}), 레벨 {:.1}, 최대 체력 {:.0}, 지갑 {:.0}, 실제 분 {:.1}, 다 잡은 밤 {:.1}, 상점 산 날 {:?}, 감투 {:.1}",
+            "몬스터 세계 {goes}: 클리어 {cleared}/{}, 쓰러진 날 {down:?}, 점수 {:.0} (주운 코인 {:.0}, 몬스터 {:.0}), 레벨 {:.1}, 최대 체력 {:.0}, 지갑 {:.0}, 실제 분 {:.1}, 주운 안테나 {:.1}, 들어간 밤 {:.1}, 다 잡은 밤 {:.1}, 상점 산 날 {:?}, 감투 {:.1}",
             robots.len(),
             average(robots.iter().map(|r| r.g.score())),
             average(robots.iter().map(|r| r.g.coins.picked_total)),
@@ -486,6 +556,8 @@ fn measure_whole_games_with_and_without_the_monster_world() {
             average(robots.iter().map(|r| r.g.combat.health.max_hp())),
             average(robots.iter().map(|r| r.g.wallet.coins())),
             average(robots.iter().map(|r| r.frame as u32)) / 3600.0,
+            average(robots.iter().map(|r| r.diary.antennas_picked)),
+            average(robots.iter().map(|r| r.diary.entered)),
             average(robots.iter().map(|r| r.diary.finished_nights)),
             robots.iter().filter_map(|r| r.diary.club_bought_day).collect::<Vec<_>>(),
             average(robots.iter().map(|r| r.diary.hats_bought)),

@@ -4,7 +4,7 @@
 //! - 방망이는 들어 올리는 동안 도깨비가 멈춰 서서, 플레이어가 피할 틈이 있다.
 //! - 일반 맵의 밤 몬스터에 섞이지 않는다. 몬스터 세계(US-153)에 들어갈 때 60마리가 한꺼번에 나오고
 //!   (`Combat::meet_dokkaebis`), `?qa`는 해변에 불러낸다 (`Game::spawn_dokkaebi_near_player`).
-//! - 서로 `DOKKAEBI_MIN_GAP`보다 가까이 서지 않고 (BUG-043), 방망이는 한 번에 `DOKKAEBI_MAX_CLUBS_UP`마리까지만 든다.
+//! - 서로 `DOKKAEBI_MIN_GAP`보다 가까이 서지 않고 (겹치지만 완전히 포개지지는 않는다, D142), 방망이는 한 번에 `DOKKAEBI_MAX_CLUBS_UP`마리까지만 든다.
 //! - 맞고 쓰러지는 일과 플레이어 체력은 `combat.rs`가 맡는다.
 
 use super::combat::CombatEvent;

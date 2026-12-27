@@ -85,6 +85,50 @@ fn play(seed: u32, way: Way, press_every: usize) -> Night {
     }
 }
 
+/// 가만히 서서 `wait`초 모은 뒤, 때리면서 가장 가까운 도깨비 몸속까지 걸어 들어간다 (겹쳐 서는 D142가 가장 잘 드러난다).
+fn walk_into_the_crowd(seed: u32, wait: usize, press_every: usize) -> (Night, usize) {
+    let mut g = Game::new(CharacterKind::Niro, seed);
+    g.missions.turn_off_all();
+    assert!(g.go_to_monster_world());
+    let (mut lowest, mut most_hit, mut frame) = (1.0_f32, 0, 0);
+    while frame < 60 * 330 && g.is_in_monster_world() && !g.combat.health.is_down() && !g.combat.dokkaebis.list.is_empty() {
+        frame += 1;
+        let x = g.player.rect().center().x;
+        let enemy = g.combat.dokkaebis.list.iter().map(|d| shortest_dx(x, d.rect().center().x)).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+        let mut input = PlayerInput::default();
+        if let Some(dx) = enemy.filter(|_| frame > wait * 60) {
+            (input.right, input.left) = (dx > 10.0, dx < -10.0);
+            input.attack_pressed = frame % press_every == 0;
+        }
+        let events = g.update(&input, FRAME);
+        let hit = |e: &&logic::game::GameEvent| {
+            use logic::combat::CombatEvent::{DokkaebiDefeated, DokkaebiHit};
+            matches!(e, logic::game::GameEvent::Combat(DokkaebiHit { .. } | DokkaebiDefeated { .. }))
+        };
+        most_hit = most_hit.max(events.iter().filter(hit).count());
+        lowest = lowest.min(g.combat.health.hp() as f32 / g.combat.health.max_hp() as f32);
+    }
+    let bag = &g.gathering.bag;
+    let night = Night { seconds: frame as f32 / 60.0, fell: g.combat.health.is_down(), armor: bag.dia_rarelite_armors, caught: bag.caught_dokkaebis, lowest_hp_share: lowest };
+    (night, most_hit)
+}
+
+#[test]
+#[ignore = "숫자를 재는 시험. 필요할 때만 --ignored --nocapture"]
+fn measure_walking_into_the_crowd() {
+    for wait in [0, 30, 60, 120] {
+        let nights: Vec<(Night, usize)> = (1..=20).map(|seed| walk_into_the_crowd(seed, wait, 30)).collect();
+        println!(
+            "{wait}초 모은 뒤 걸어 들어가기 (30프레임마다): 상 {}/20, 쓰러짐 {}, 걸린 초 평균 {:.0}, 가장 낮은 체력 {:.2}, 한 번에 맞은 가장 많은 수 {}",
+            nights.iter().filter(|n| n.0.armor == 1).count(),
+            nights.iter().filter(|n| n.0.fell).count(),
+            nights.iter().map(|n| n.0.seconds).sum::<f32>() / 20.0,
+            nights.iter().map(|n| n.0.lowest_hp_share).fold(1.0, f32::min),
+            nights.iter().map(|n| n.1).max().unwrap(),
+        );
+    }
+}
+
 #[test]
 #[ignore = "숫자를 재는 시험. 필요할 때만 --ignored --nocapture"]
 fn measure_nights() {

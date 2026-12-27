@@ -4,7 +4,7 @@
 //! - 편지나 지도를 펴면 상점처럼 게임이 멈춘다. 열고 닫기는 `Game`이 맡는다.
 
 use super::antenna::AntennaPlace;
-use crate::config::{ANTENNA_FOUND_TEXT, MAP_ANTENNA_TEXTS, MAP_IN_MONSTER_WORLD_TEXT, MAP_NO_MAP_TEXT};
+use crate::config::{ANTENNA_FOUND_TEXT, MAP_ANTENNA_ALL_USED_TEXT, MAP_ANTENNA_TEXTS, MAP_ANTENNA_TOMORROW_TEXT, MAP_IN_MONSTER_WORLD_TEXT, MAP_NO_MAP_TEXT};
 
 /// 지금 펴서 보고 있는 종이. 한 번에 하나만 편다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,13 +42,19 @@ pub struct MapView {
     pub antenna_place: Option<AntennaPlace>,
     /// 안테나를 주웠으면 true: 초록 체크를 그린다.
     pub antenna_found: bool,
+    /// 안테나를 써서 다음 날 아침을 기다리는 중이면 true (US-163). 이때 `antenna`는 None이라 표시가 없다.
+    pub antenna_used: bool,
+    /// 마지막 날이면 true: 안테나를 써도 새것이 나오지 않는다.
+    pub is_last_day: bool,
 }
 
 impl MapView {
-    /// "안테나는 해변에 있어요!"나 "안테나를 찾았어요!".
+    /// "안테나는 해변에 있어요!", "안테나를 찾았어요!", "내일 아침에 새 안테나가 나와요!", "안테나를 다 썼어요!" 가운데 하나.
     pub fn text(&self) -> &'static str {
         match self.antenna_place {
             _ if self.antenna_found => ANTENNA_FOUND_TEXT,
+            _ if self.antenna_used && self.is_last_day => MAP_ANTENNA_ALL_USED_TEXT,
+            _ if self.antenna_used => MAP_ANTENNA_TOMORROW_TEXT,
             Some(place) => MAP_ANTENNA_TEXTS[place as usize],
             None => "",
         }

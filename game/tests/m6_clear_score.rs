@@ -265,11 +265,11 @@ fn attacking_a_citizen_does_not_count() {
 }
 
 #[test]
-fn touching_a_skeleton_counts() {
+fn touching_a_skeleton_does_not_count() {
     let mut g = night_game();
     g.combat.skeletons.list.push(Skeleton::new(g.player.pos.x, GROUND_Y, SkeletonStage::Normal));
     g.update(&idle(), FRAME);
-    assert_eq!(g.combat.monsters_defeated, 1);
+    assert_eq!((g.combat.monsters_defeated, g.combat.skeletons.list.len()), (0, 1), "닿아도 안 쓰러진다 (D141)");
 }
 
 #[test]

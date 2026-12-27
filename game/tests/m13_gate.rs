@@ -45,8 +45,9 @@ fn stand_at(g: &mut Game, center_x: f32) {
 
 // ---- 여는 때 ----
 
+/// D140 (US-163): 한 번 열면 안테나가 사라진다 (전: opens_on_the_second_night_and_the_antenna_stays, 가방에 남았다).
 #[test]
-fn opens_on_the_second_night_and_the_antenna_stays() {
+fn opens_on_the_second_night_and_the_antenna_is_used_up() {
     let mut g = night_with_antenna(1, 2);
     assert_eq!(g.gate_here(), None, "쓰기 전에는 문이 없다");
     assert_eq!(g.why_cant_open_gate(), None);
@@ -54,7 +55,8 @@ fn opens_on_the_second_night_and_the_antenna_stays() {
     let gate = g.gate_here().expect("문이 생긴다");
     assert_eq!((gate.rect.w, gate.rect.h), (GATE_WIDTH, GATE_HEIGHT));
     assert_eq!(g.take_gather_events(), vec![GatherEvent::GateOpened { at: gate.rect.center() }]);
-    assert!(g.gathering.bag.has_antenna, "안테나는 가방에 남는다");
+    assert!(!g.gathering.bag.has_antenna, "안테나는 사라진다");
+    assert!(!g.use_antenna(), "또 쓸 수 없다");
     assert_eq!(GATE_OPENED_TEXT, "저승문이 열렸어요!");
 }
 
@@ -99,9 +101,13 @@ fn every_reason_has_its_own_easy_words() {
     assert!(g.use_antenna());
     let gate = g.gate_here();
     g.take_gather_events();
+    assert_eq!(g.why_cant_open_gate(), Some(CantOpenGate::NoAntenna), "한 번 쓰면 없다 (D140)");
+    // 문이 열린 밤에 안테나가 또 있는 일은 `?qa`뿐이다
+    g.gathering.bag.has_antenna = true;
     stand_at(&mut g, 1500.0);
     assert_eq!(g.why_cant_open_gate(), Some(CantOpenGate::AlreadyOpen));
     assert!(!g.use_antenna());
+    assert!(g.gathering.bag.has_antenna, "못 열면 사라지지 않는다");
     assert!(g.gate_here() == gate && g.take_gather_events().is_empty(), "문은 한 번에 하나, 그 자리 그대로");
 
     let words: Vec<_> = CantOpenGate::ALL.iter().map(|why| why.text()).collect();
@@ -146,12 +152,13 @@ fn closes_in_the_morning_and_opens_again_the_next_night() {
     g.update(&PlayerInput::default(), 1.5);
     assert!(!g.clock.is_night());
     assert_eq!(g.gate_here(), None);
-    assert_eq!(g.take_gather_events(), vec![GatherEvent::GateClosed { at }], "한 번만 닫힌다");
+    assert_eq!(g.take_gather_events(), vec![GatherEvent::GateClosed { at }, GatherEvent::AntennaAppeared], "한 번만 닫히고, 새 안테나가 생긴다 (D140)");
     g.update(&PlayerInput::default(), FRAME);
     assert!(g.take_gather_events().is_empty());
-    assert!(g.gathering.bag.has_antenna);
     g.clock.update(DAY_SECONDS);
-    assert!(g.use_antenna(), "다음 밤에 또 열린다");
+    assert!(!g.use_antenna(), "새 안테나를 안 주웠다");
+    g.gathering.bag.has_antenna = true;
+    assert!(g.use_antenna(), "새로 주우면 다음 밤에 또 열린다");
 }
 
 #[test]
@@ -162,6 +169,7 @@ fn gate_does_not_stay_when_the_clock_jumps_to_another_night() {
     g.clock.update(DAY_SECONDS + NIGHT_SECONDS);
     assert!(g.clock.is_night());
     assert_eq!(g.gate_here(), None, "어제 문은 없다");
+    g.gathering.bag.has_antenna = true;
     assert!(g.use_antenna());
     assert!(g.gate_here().is_some());
 }
@@ -186,6 +194,7 @@ fn gate_opens_next_to_the_player_anywhere_without_covering_things() {
             let x = step as f32 * 12.0;
             stand_at(&mut g, x);
             let body = g.player.rect();
+            g.gathering.bag.has_antenna = true; // 앞자리에서 열며 사라졌다 (D140)
             assert!(g.use_antenna(), "시드 {seed} x {x}: 아무 데서나 열린다");
             let gate = g.gate_here().unwrap();
             opened += 1;
