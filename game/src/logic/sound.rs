@@ -367,7 +367,7 @@ pub fn sfx_for_gather_event(event: &GatherEvent) -> Option<Sfx> {
         GatherEvent::Mined { .. } => Some(Sfx::MineDone),
         GatherEvent::CaveEntered | GatherEvent::CaveLeft | GatherEvent::PushedOutOfCave => Some(Sfx::CaveDoor),
         GatherEvent::CraftingOpened => Some(Sfx::WindowOpen),
-        GatherEvent::AntennaPicked { .. } => Some(Sfx::ItemPickup),
+        GatherEvent::AntennaPicked { .. } | GatherEvent::LetterReceived => Some(Sfx::ItemPickup),
         GatherEvent::CaveClosed => None,
         // 저승문 소리는 아이에게 물어볼 것이다 (US-152)
         GatherEvent::GateOpened { .. } | GatherEvent::GateClosed { .. } => None,

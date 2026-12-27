@@ -18,6 +18,7 @@ use super::hud;
 use super::mission;
 use super::{monster_places, monster_world};
 use super::places;
+use super::postbox::{draw_new_letter_sign, draw_postbox, sign_space};
 use super::screen::{set_shake, shake, Letterbox, VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::sky::{self, mix, night, Canvas, GpuCanvas, SkyArt, SkyLook};
 use super::sprites::{self, draw_character, draw_projectile, fit_size, flip_weapon, DOKKAEBI_SPRITE_HEIGHT, PLAY_SPRITE_HEIGHT, ZOMBIE_SPRITE_HEIGHT};
@@ -590,6 +591,9 @@ pub fn draw_play(
         }
         places::on_ring_cameras(camera_x, |_| places::draw_covers(&game.world, d));
         gather::draw_map_things(game, view_x, d);
+        if let Some(postbox) = game.postbox() {
+            draw_postbox(&assets.m6.postbox, postbox, view_x, game.has_new_letter(), mix(WHITE, CHARACTER_NIGHT_TINT, d));
+        }
         for b in game.world.boxes() {
             let r = nearest_copy(b, view_x);
             draw_wood_box(r, d);
@@ -746,15 +750,30 @@ pub fn draw_play(
         }
     }
     // 안테나 힌트 글 "삐삐" (US-162): 주인공 머리 위. 큰 글·손 닿는 물건 표시·캐기 막대·시민 말풍선과 겹치면 글만 쉰다
+    // 말하고 있는 시민들의 말풍선 자리 (화면 좌표)
+    let citizen_bubbles: Vec<Rect> = game
+        .citizens
+        .walkers
+        .iter()
+        .enumerate()
+        .filter(|(i, w)| on_map && ended.is_none() && !w.is_walking() && effects.citizen_talks(*i))
+        .map(|(_, w)| bubble_rect(text, CITIZEN_HELP_TEXT, places::near_view(view_x, w.rect.center().x) - camera_x, w.rect.y - CITIZEN_BUBBLE_GAP))
+        .collect();
+    let mut beep_bubble = None;
     if let Some(strength) = beep.filter(|_| game.mining_progress().is_none()) {
         let (x, y) = (r.center().x, feet.y - height - BEEP_ABOVE_HEAD);
         let bubble = bubble_rect(text, ANTENNA_BEEP_TEXT, x - camera_x, y);
-        let citizen = |x: f32, y: f32| bubble_rect(text, CITIZEN_HELP_TEXT, places::near_view(view_x, x) - camera_x, y);
-        let citizen_talks = on_map && game.citizens.walkers.iter().enumerate().any(|(i, w)| {
-            !w.is_walking() && effects.citizen_talks(i) && citizen(w.rect.center().x, w.rect.y - CITIZEN_BUBBLE_GAP).overlaps(&bubble)
-        });
-        if !citizen_talks && !keep_words_off.iter().chain(&tag_space).any(|r| r.overlaps(&bubble)) {
+        if !keep_words_off.iter().chain(&tag_space).chain(&citizen_bubbles).any(|r| r.overlaps(&bubble)) {
             draw_bubble(text, ANTENNA_BEEP_TEXT, x, y, camera_x, strength);
+            beep_bubble = Some(bubble);
+        }
+    }
+    // 새 편지 표시 (US-148): 우체통 위에서 튄다. 다른 글이나 말풍선, "편지 보기" 표시와 겹치는 동안은 쉰다 (우체통이 문 편지는 그대로 보인다)
+    if let Some(postbox) = game.postbox().filter(|_| ended.is_none() && game.has_new_letter()) {
+        let space = sign_space(postbox, view_x, touch_mode);
+        let on_screen = Rect { x: space.x - camera_x, ..space };
+        if !keep_words_off.iter().chain(&tag_space).chain(&citizen_bubbles).chain(&beep_bubble).any(|r| r.overlaps(&on_screen)) {
+            draw_new_letter_sign(space, time());
         }
     }
     if show_tag {

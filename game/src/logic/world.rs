@@ -8,7 +8,7 @@ use crate::config::{
     BOX_AREA_LEFT, BOX_AREA_RIGHT, BOX_BIG_CHANCE, BOX_BIG_SIZE, BOX_CLEAR_AROUND_CAVE, BOX_CLEAR_AROUND_DOOR,BOX_COUNT_MAX, BOX_COUNT_MIN, BOX_GAP_CHANCE,
     BOX_MIN_GAP, BOX_SMALL_SIZE, CAVE_ENTRANCE_HEIGHT, CAVE_ENTRANCE_WIDTH, CAVE_ENTRANCE_X, CAVE_EXIT_X, CITIZEN_RUN_UP_ROOM, CITIZEN_XS,
     GROUND_Y, HIDE_SPOTS, HOUSE_DOOR_HEIGHT, HOUSE_DOOR_WIDTH, HOUSE_DOOR_X, HOLE_DEPTH, HOLE_LEFT, HOLE_WIDTH, MAP_WIDTH, MONSTER_WORLD_BORDER_X, MONSTER_WORLD_LEFT,
-    MONSTER_WORLD_WIDTH, NO_BOX_MARGIN, PLACE_NAMES, ROCK_STEPS, SCREEN_WIDTH,
+    MONSTER_WORLD_WIDTH, NO_BOX_MARGIN, PLACE_NAMES, POSTBOX_HEIGHT, POSTBOX_WIDTH, POSTBOX_X, ROCK_STEPS, SCREEN_WIDTH,
     TREE_BRANCHES, TREE_HEIGHT, TREE_WIDTH, TREE_XS, WORKBENCH_HEIGHT, WORKBENCH_WIDTH, WORKBENCH_X,
 };
 #[cfg(test)]
@@ -167,6 +167,11 @@ impl World {
     /// 임시-22 집 문 (상점 입구). 캐릭터를 막지 않는다. 긴 맵에만 있다.
     pub fn house_door(&self) -> Option<Rect> {
         self.is_long_map().then(|| self.thing_on_ground(HOUSE_DOOR_X, HOUSE_DOOR_WIDTH, HOUSE_DOOR_HEIGHT))
+    }
+
+    /// 귀요미 우체통 (US-148). 캐릭터를 막지 않는다. 긴 맵에만 있다.
+    pub fn postbox(&self) -> Option<Rect> {
+        self.is_long_map().then(|| self.thing_on_ground(POSTBOX_X, POSTBOX_WIDTH, POSTBOX_HEIGHT))
     }
 
     /// 구멍·구조물·미스·시민과 고리(D61)는 긴 맵에만 있다. M1 연습 맵은 옛 규칙 그대로다.

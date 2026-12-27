@@ -2,6 +2,8 @@
 //! 새 글자가 나올 때마다 글꼴 그림을 통째로 GPU에 올리고, 꽉 차면 더 큰 그림으로 옮긴다 (BUG-029).
 //! 느린 폰에서는 큐브나 감투를 처음 쓰는 순간 그 일이 몰려 멈칫했다. 장면이 바뀌는 때에 한 번에 해 두면 놀이 중에는 멈추지 않는다.
 
+use super::map;
+use super::postbox;
 use super::text::TextPainter;
 use macroquad::prelude::Font;
 use crate::config::*;
@@ -38,6 +40,10 @@ fn words() -> Vec<(&'static str, f32)> {
         DOKKAEBI_HAT_ON_TEXT,
         DOKKAEBI_HAT_ALMOST_OFF_TEXT,
         DOKKAEBI_HAT_OFF_TEXT,
+        LETTER_RECEIVED_TEXT,
+        postbox::MAP_GOT_TEXT,
+        ANTENNA_HOW_FIRST_DAY_TEXT,
+        LETTER_TITLE,
         "0123456789",
     ]
     .into_iter()
@@ -49,6 +55,12 @@ fn words() -> Vec<(&'static str, f32)> {
     for item in ShopKind::Dokkaebi.items() {
         words.extend([(item.name(), NAME), (item.description().unwrap_or_default(), TAG)]);
     }
+    // 초대장과 지도 창 (US-148·149)
+    words.extend(LETTER_LINES.map(|line| (line, postbox::LINE_SIZE)));
+    words.extend(MAP_ANTENNA_TEXTS.into_iter().chain([ANTENNA_FOUND_TEXT]).map(|line| (line, map::WORDS_SIZE)));
+    words.extend(PLACE_NAMES.map(|name| (name, NAME)));
+    words.extend([(postbox::TO_MAP_TEXT, postbox::BUTTON_SIZE), ("닫기", postbox::BUTTON_SIZE), (map::TITLE_TEXT, TITLE)]);
+    words.extend([(LETTER_FROM_TEXT, NAME), (MAP_IN_MONSTER_WORLD_TEXT, NAME), (map::ME_TEXT, NAME), (map::RING_TEXT, map::RING_SIZE), (map::TITLE_TEXT, SMALL), (POSTBOX_BUTTON_TEXT, BUBBLE)]);
     words.extend([ShopItem::RainbowArmor, ShopItem::DiamondArmor].map(|item| (item.name(), NAME)));
     words.extend([ORES_PICKED_TEXT, SHOP_ALREADY_OWNED_TEXT, SHOP_HINT_TEXT, RETURN_GATE_ENTER_TAG_TEXT, GATE_ENTER_TAG_TEXT].map(|text| (text, TAG)));
     words.extend([("0123456789", SMALL), ("쓰기", SMALL), ("저녁 밤 새벽 분 초", SMALL), (ANTENNA_BEEP_TEXT, BUBBLE), (ANTENNA_BUTTON_TEXT, BUBBLE)]);
@@ -78,6 +90,15 @@ pub fn warm_monster_world_words(text: &TextPainter) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 이 글자 하나로 글꼴 그림이 512에서 2048까지만 커진다 (REVIEW-043 4번). 글꼴을 바꿔 폭이 벗어나면 여기서 안다.
+    #[test]
+    fn reserve_glyph_is_wider_than_1024_and_fits_in_2048() {
+        let bytes = include_bytes!("../../assets/fonts/Jua-Regular.ttf").as_slice();
+        let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).expect("글꼴");
+        let size = font.metrics(RESERVE_GLYPH.0, RESERVE_GLYPH.1 as f32);
+        assert!(size.width > 1024 && size.width < 2040 && size.height < 2040, "{} x {}", size.width, size.height);
+    }
 
     #[test]
     fn every_word_can_be_drawn_and_the_list_stays_small() {

@@ -11,6 +11,7 @@ use super::monster_world::{Hello, WhiteOut};
 use super::hud::draw_pill;
 use super::items;
 use super::places::near_view;
+use super::postbox::MAP_GOT_TEXT;
 use super::screen::VIRTUAL_WIDTH;
 use super::sky::{hash, lerp};
 use super::sprites::{fit_size, flip_weapon};
@@ -18,7 +19,7 @@ use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
 use super::upgrade::keep_words;
 use crate::config::{
-    ANTENNA_FOUND_TEXT, ANTENNA_HOW_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, CUBE_MINED_TEXT, DIAMOND_PICKAXE_GONE_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, HOT_SEA_TEXT, MISS_FOUND_TEXT, MONSTER_PLACE_ENTERED_TEXTS, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE, RETURN_GATE_OPENED_TEXT,
+    ANTENNA_FOUND_TEXT, LETTER_RECEIVED_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, CUBE_MINED_TEXT, DIAMOND_PICKAXE_GONE_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, HOT_SEA_TEXT, MISS_FOUND_TEXT, MONSTER_PLACE_ENTERED_TEXTS, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE, RETURN_GATE_OPENED_TEXT,
     DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
@@ -439,11 +440,17 @@ impl Effects {
         self.show_message(MISS_FOUND_TEXT);
     }
 
-    /// 안테나를 주웠다 (US-151): 별이 퍼지고 "안테나를 찾았어요!", 이어서 어떻게 쓰는지 (US-162)
-    pub fn on_antenna_found(&mut self, at: Vec2) {
+    /// 안테나를 주웠다 (US-151): 별이 퍼지고 "안테나를 찾았어요!", 이어서 어떻게 쓰는지 (`how`: `Game::antenna_how_text`, US-162)
+    pub fn on_antenna_found(&mut self, at: Vec2, how: &'static str) {
         self.burst(BurstKind::Found, at);
         self.show_message(ANTENNA_FOUND_TEXT);
-        self.next_messages.push_back(Message::high(ANTENNA_HOW_TEXT, MONSTER_WORLD_WORDS_SECONDS));
+        self.next_messages.push_back(Message::high(how, MONSTER_WORLD_WORDS_SECONDS));
+    }
+
+    /// 초대장을 처음 읽고 닫았다 (US-148): 별이 퍼지고 "편지를 받았어요!", 이어서 지도가 생긴 것을 알려 준다
+    pub fn on_letter_received(&mut self, at: Vec2) {
+        self.burst(BurstKind::Found, at);
+        self.show_messages_in_turn(&[LETTER_RECEIVED_TEXT, MAP_GOT_TEXT], MESSAGE_SECONDS);
     }
 
     /// 저승문이 열렸다 (US-152): 문이 서서히 나타나고 별이 퍼지고 "저승문이 열렸어요!"
@@ -1454,12 +1461,12 @@ mod tests {
     #[test]
     fn antenna_found_sparkles_then_tells_how_to_use_it_once() {
         let mut e = Effects::new();
-        e.on_antenna_found(vec2(300.0, 396.0));
+        e.on_antenna_found(vec2(300.0, 396.0), crate::config::ANTENNA_HOW_TEXT);
         assert_eq!(e.message(), Some(ANTENNA_FOUND_TEXT));
         assert!(e.bursts.iter().any(|b| b.kind == BurstKind::Found && b.at == vec2(300.0, 396.0)));
         e.update(MESSAGE_SECONDS.max(BURST_SECONDS) + 0.1);
         assert!(e.bursts.is_empty());
-        assert_eq!(e.message(), Some(ANTENNA_HOW_TEXT), "찾았다는 글이 끝난 뒤 이어서 (US-162)");
+        assert_eq!(e.message(), Some(crate::config::ANTENNA_HOW_TEXT), "찾았다는 글이 끝난 뒤 이어서 (US-162)");
         e.update(MONSTER_WORLD_WORDS_SECONDS + 0.1);
         assert!(e.message().is_none(), "한 번만");
     }

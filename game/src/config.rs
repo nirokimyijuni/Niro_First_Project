@@ -846,6 +846,38 @@ pub const ANTENNA_BUTTON_TEXT: &str = "줍기";
 pub const ANTENNA_FOUND_TEXT: &str = "안테나를 찾았어요!";
 /// 그다음에 한 번 이어지는 글 (US-162): 무엇을 하면 되는지
 pub const ANTENNA_HOW_TEXT: &str = "밤에 가방에서 안테나를 써 보세요!";
+/// 아직 문을 열 수 없는 날(`GATE_FIRST_DAY` 전)에 주웠을 때는 이 글이다. 어느 글인지는 `Game::antenna_how_text`가 고른다.
+pub const ANTENNA_HOW_FIRST_DAY_TEXT: &str = "내일 밤에 가방에서 안테나를 써 보세요!";
+
+// ---- M13 귀요미 우체통의 편지와 지도 (US-148·149, D138) ----
+
+/// 우체통 가운데 x [임시]: 집 앞, 문 오른쪽. 문에 닿는 거리(3597까지)보다 멀고, 상자·안테나·저승문이 놓이지 않는 곳이다.
+pub const POSTBOX_X: f32 = 3650.0;
+/// 우체통 크기 (픽셀) [임시]. 그림(96×128)의 절반이다.
+pub const POSTBOX_WIDTH: f32 = 48.0;
+pub const POSTBOX_HEIGHT: f32 = 64.0;
+/// 며칠째 아침부터 편지가 와 있는지 (부모님 결정: 첫날 아침)
+pub const LETTER_FIRST_DAY: u32 = 1;
+/// 폰 버튼 글
+pub const POSTBOX_BUTTON_TEXT: &str = "편지 보기";
+/// 편지 글 [임시]. 아이가 정한 것: 몬스터 세상으로 초대하는 초대장. "둘째 날"은 `GATE_FIRST_DAY`와 같아야 한다 (시험이 지킨다).
+pub const LETTER_TITLE: &str = "초대장";
+pub const LETTER_LINES: [&str; 3] =
+    ["너를 몬스터 세상에 초대할게!", "안테나를 찾아 봐. 둘째 날 밤부터 문을 열 수 있어.", "지도도 같이 보낼게!"];
+pub const LETTER_FROM_TEXT: &str = "귀요미 우체통이";
+/// 처음 읽고 닫았을 때 한 번 나오는 글
+pub const LETTER_RECEIVED_TEXT: &str = "편지를 받았어요!";
+/// 지도에 나오는 글. `AntennaPlace::ALL` 순서다 (아이 답: "안테나는 ○○에 있어요!"). 주웠으면 `ANTENNA_FOUND_TEXT`다.
+pub const MAP_ANTENNA_TEXTS: [&str; 5] = [
+    "안테나는 해변에 있어요!",
+    "안테나는 화산에 있어요!",
+    "안테나는 산에 있어요!",
+    "안테나는 집 근처에 있어요!",
+    "안테나는 동굴에 있어요!",
+];
+/// 지도를 펼 수 없을 때 글
+pub const MAP_IN_MONSTER_WORLD_TEXT: &str = "여기서는 지도를 볼 수 없어요";
+pub const MAP_NO_MAP_TEXT: &str = "우체통 편지를 먼저 읽어요";
 
 // ---- M13 저승문 (US-152, D121~D125) ----
 

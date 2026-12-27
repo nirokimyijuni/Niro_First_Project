@@ -12,6 +12,7 @@ use super::gather::{draw_material_icon, draw_pickaxe, recipe_line};
 use super::hud::draw_pill;
 use super::input::{pocket_key_label, BAG_KEY, POCKET_KEYS, SWITCH_KEY};
 use super::items::draw_item_picture;
+use super::map::draw_map_icon;
 use super::screen::{VIRTUAL_HEIGHT, VIRTUAL_WIDTH};
 use super::shop::{draw_pocket, Pocket};
 use super::sprites::fit_size;
@@ -104,6 +105,8 @@ pub enum BagSlot {
     DiaRareliteArmor,
     /// 도깨비 감투 (US-161). 도깨비 방망이는 `Weapon`이고, 산 뒤에만 보인다 (US-160)
     Hat,
+    /// 우체통이 준 지도 (US-149). 누르면 지도 창이 열린다
+    Map,
 }
 
 /// 세 줄의 이름과 칸 (늘 같은 자리, 임시-73).
@@ -118,14 +121,15 @@ pub fn rows() -> [Vec<BagSlot>; 3] {
 }
 
 /// 늘 있는 칸들 다음에 오는 숨은 칸과 그 (줄, 번째). 하나가 없어도 다른 칸이 당겨지지 않는다.
-/// "쓰는 것" 줄은 꽉 차서 감투는 무기 줄 끝에 둔다.
-const HIDDEN_SLOTS: [((usize, usize), BagSlot); 6] = [
+/// "쓰는 것" 줄은 꽉 차서 감투와 지도는 무기 줄 끝에 둔다.
+const HIDDEN_SLOTS: [((usize, usize), BagSlot); 7] = [
     ((1, 4), BagSlot::Antenna),
     ((1, 5), BagSlot::Cube),
     ((1, 6), BagSlot::CaughtDokkaebi),
     ((1, 7), BagSlot::DiaRareliteArmor),
     ((0, 5), BagSlot::Weapon(Weapon::DokkaebiClub)),
     ((0, 6), BagSlot::Hat),
+    ((0, 7), BagSlot::Map),
 ];
 
 /// 지금 창에 보이는 칸과 (줄, 번째). 숨은 칸은 얻은 뒤에만 보인다: 못 찾은 사람에게 미리 알려 주지 않는다.
@@ -153,6 +157,7 @@ pub fn slot_count(game: &Game, slot: BagSlot) -> u32 {
         BagSlot::CaughtDokkaebi => bag.caught_dokkaebis,
         BagSlot::DiaRareliteArmor => bag.dia_rarelite_armors,
         BagSlot::Hat => game.shop.hats(),
+        BagSlot::Map => game.has_map() as u32,
     }
 }
 
@@ -354,6 +359,13 @@ impl BagView {
                 }
                 self.close_when_used()
             }
+            BagTap::Slot(BagSlot::Map) => {
+                self.message = game.why_cant_open_map().map(|why| why.text());
+                if self.message.is_none() {
+                    game.open_map();
+                }
+                self.close_when_used()
+            }
             BagTap::Slot(BagSlot::Material(_) | BagSlot::CaughtDokkaebi) => false,
         }
     }
@@ -420,6 +432,7 @@ fn use_tag_text(slot: BagSlot) -> Option<&'static str> {
     match slot {
         BagSlot::Antenna | BagSlot::Cube | BagSlot::Hat => Some("쓰기"),
         BagSlot::DiaRareliteArmor => Some("입기"),
+        BagSlot::Map => Some(crate::view::map::TITLE_TEXT),
         _ => None,
     }
 }
@@ -447,6 +460,7 @@ fn draw_slot_icon(art: &M6Art, slot: BagSlot, c: Vec2) {
         BagSlot::CaughtDokkaebi => cube::draw_picture(&art.cube, CubePicture::Caught, c - vec2(8.0, 10.0), 1.0),
         BagSlot::DiaRareliteArmor => cube::draw_picture(&art.cube, CubePicture::Armor, c - vec2(7.0, 10.0), 1.0),
         BagSlot::Hat => cube::draw_picture(&art.cube, CubePicture::Hat, c - vec2(7.0, 10.0), 1.0),
+        BagSlot::Map => draw_map_icon(c - vec2(0.0, 11.0), 46.0),
     }
 }
 
@@ -532,7 +546,7 @@ pub fn draw_bag_window(text: &TextPainter, game: &Game, art: &M6Art, view: &BagV
         }
         if let Some(words) = use_tag_text(*slot) {
             // PC와 폰 모두 "쓰기"를 단다 (누르면 쓰는 칸). 개수는 띠에 가리지 않게 위쪽에
-            if *slot != BagSlot::Antenna {
+            if !matches!(slot, BagSlot::Antenna | BagSlot::Map) {
                 let label = n.to_string();
                 text.left(&label, cell.right() - 6.0 - text.width(&label, COUNT_SIZE), cell.y + 24.0, COUNT_SIZE, WHITE);
             }
@@ -747,6 +761,32 @@ mod tests {
     }
 
     #[test]
+    fn map_cell_shows_after_the_letter_and_opens_the_map() {
+        use crate::config::MAP_IN_MONSTER_WORLD_TEXT;
+        let mut g = Game::new(CharacterKind::Niro, 7);
+        let map_shown = |g: &Game| shown_slots(g).iter().any(|(_, slot)| *slot == BagSlot::Map);
+        assert!(!map_shown(&g), "편지를 읽기 전에는 칸이 없다");
+        g.go_to_postbox();
+        assert!(g.open_letter());
+        g.close_letter();
+        assert!(map_shown(&g));
+        for (i, (_, a)) in HIDDEN_SLOTS.iter().enumerate() {
+            assert!(HIDDEN_SLOTS[i + 1..].iter().all(|(_, b)| a != b));
+        }
+        let cell = slot_rect(0, 7);
+        assert!(cell.right() < PANEL.right() && !cell.overlaps(&CLOSE) && shown_slots(&g).iter().filter(|((r, c), _)| slot_rect(*r, *c).overlaps(&cell)).count() == 1);
+        let tap = bag_tap_at(cell.center()).unwrap();
+        let mut v = BagView::new();
+        v.open_bag();
+        assert!(v.apply(&mut g, tap, true) && !v.open && g.is_map_open());
+        g.close_map();
+        g.go_to_monster_world();
+        v.open_bag();
+        assert!(!v.apply(&mut g, tap, true) && v.open && !g.is_map_open());
+        assert_eq!(v.message(), Some(MAP_IN_MONSTER_WORLD_TEXT));
+    }
+
+    #[test]
     fn antenna_cell_opens_the_gate_and_closes_or_says_why_not() {
         let mut g = Game::new(CharacterKind::Niro, 7);
         let tap = BagTap::Slot(BagSlot::Antenna);
@@ -797,6 +837,7 @@ mod tests {
         assert!(!usual.iter().any(|(_, s)| matches!(s, BagSlot::Hat | BagSlot::Weapon(Weapon::DokkaebiClub))));
         g.give_dokkaebi_club();
         g.put_hats_in_bag();
+        g.put_map_in_bag();
         g.gathering.bag.has_antenna = true;
         g.gathering.bag.cubes = 1;
         g.gathering.bag.caught_dokkaebis = 1;

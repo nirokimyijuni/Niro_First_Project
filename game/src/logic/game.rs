@@ -18,6 +18,7 @@ use super::monster::SeededRandom;
 use super::monster_world::{dokkaebi_shop_door, dokkaebi_spots, free_spot_to_return, MonsterPlace, MonsterWorld, MonsterWorldEvent, RainOre};
 use super::mission::{Mission, MissionEvent, MissionKind, Missions};
 use super::player::{Facing, Player, PlayerInput};
+use super::postbox::{CantOpenMap, MapView, Paper};
 use super::practice::{practice_spawn_x, PracticeEvent, PracticeMonster};
 use super::settings::Settings;
 use super::tutorial::{Tutorial, TutorialEvent, TutorialFacts};
@@ -25,7 +26,7 @@ use super::shop::{sell_price, Armor, BuyRow, CantBuy, CantSell, CantUse, Pocket,
 use super::weapon::{Weapon, WeaponEvent, Weapons};
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
-    ANTENNA_BUTTON_TEXT, ANTENNA_HINT_RANGE, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
+    ANTENNA_BUTTON_TEXT, ANTENNA_HOW_FIRST_DAY_TEXT, ANTENNA_HOW_TEXT, LETTER_FIRST_DAY, POSTBOX_BUTTON_TEXT, ANTENNA_HINT_RANGE, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
     DOKKAEBI_COIN_DROP, DOKKAEBI_HAT_QA_COUNT, DOKKAEBI_QA_SPAWN_DISTANCE, PLAYER_CLUB_COINS, GATE_ENTER_BUTTON_TEXT, GATE_FIRST_DAY,
     MONSTER_PLACE_QA_X, MONSTER_WORLD_ARRIVAL_X, MONSTER_WORLD_QA_SECONDS_BEFORE_MORNING, MONSTER_WORLD_RETURN_SAFE_SECONDS,
     CUBE_CATCH_MOST, CUBE_CATCH_RANGE, CUBE_COUNT, CUBE_SEED_MIX, DEV_FAST_FORWARD_SCALE, ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT,
@@ -82,6 +83,8 @@ pub enum GatherEvent {
     GateOpened { at: Vec2 },
     /// 아침이 되어 저승문이 닫혔다. `at`은 문이 있던 가운데다.
     GateClosed { at: Vec2 },
+    /// 우체통 편지를 처음 읽고 닫았다 (`LETTER_RECEIVED_TEXT`, US-148). 지도가 가방에 생겼다. 한 판에 한 번만 온다.
+    LetterReceived,
 }
 
 /// 바다에 쿵 하는 힘 (임시-42). 둘 다 있으면 엔더열매가 먼저 쓰인다.
@@ -165,6 +168,8 @@ pub enum Usable {
     ReturnGate,
     /// 몬스터 세계의 도깨비 상점 문 (US-160). 자리는 `monster_world::dokkaebi_shop_door`.
     DokkaebiShopDoor,
+    /// 귀요미 우체통 (US-148). 자리는 `Game::postbox`.
+    Postbox,
 }
 
 impl Usable {
@@ -177,6 +182,7 @@ impl Usable {
             Usable::Workbench => WORKBENCH_BUTTON_TEXT,
             Usable::HouseDoor | Usable::DokkaebiShopDoor => HOUSE_DOOR_BUTTON_TEXT,
             Usable::Antenna => ANTENNA_BUTTON_TEXT,
+            Usable::Postbox => POSTBOX_BUTTON_TEXT,
             Usable::Gate | Usable::ReturnGate => GATE_ENTER_BUTTON_TEXT,
         }
     }
@@ -227,7 +233,8 @@ pub struct Game {
     practice_events: Vec<PracticeEvent>,
     /// 이번 프레임에 연습용 몬스터를 맞혔다 (튜토리얼 ②를 위해 `update`가 읽고 지운다)
     practice_hit_flag: bool,
-    /// 아직 줍지 않은 안테나 (US-151). 주우면 None이 되고 `gathering.bag.has_antenna`가 true가 된다. M1 연습 맵에는 없다.
+    /// 이 판의 안테나 (US-151). 주우면 `gathering.bag.has_antenna`가 true가 되고, 지도(US-149)에 그리려고 자리는 남겨 둔다.
+    /// 안 주운 것만 볼 때는 `unpicked_antenna`를 쓴다. M1 연습 맵과 줍지 않고 가방에 넣은 `?qa`에서는 None이다.
     antenna: Option<Antenna>,
     /// false면 안테나가 보이지도 주워지지도 않는다. 시작 값은 `ANTENNA_IN_NORMAL_PLAY`.
     antenna_is_on: bool,
@@ -241,6 +248,8 @@ pub struct Game {
     monster_world_night: Option<u32>,
     /// 큐브 자리만 뽑는 주사위 (US-155). 몬스터 세계에 들어갈 때만 굴린다.
     cube_random: SeededRandom,
+    /// 펴서 보고 있는 편지나 지도 (US-148·149). Some이면 게임 속 시간이 모두 멈춘다.
+    open_paper: Option<Paper>,
 }
 
 impl Game {
@@ -276,6 +285,7 @@ impl Game {
             monster_world_events: Vec::new(),
             monster_world_night: None,
             cube_random: SeededRandom::new(seed ^ CUBE_SEED_MIX),
+            open_paper: None,
             gathering: Gathering::on_world(&world, &cave_world, seed),
             crafting: Crafting::default(),
             in_cave: false,
@@ -323,12 +333,12 @@ impl Game {
 
     /// 빨리감기 한 프레임: 걷기·점프·몬스터는 진짜 시간 `dt`, 시계와 코인은 `dt × time_scale`로 흘린다 (D13).
     /// 수학 문제가 열려 있으면 결과 글 시간만 흐르고 나머지는 모두 멈춘다 (임시-31). 빨리감기여도 같다.
-    /// 제작대가 열려 있으면 모두 멈춘다 (임시-18, 임시-37: 18:00도 오지 않는다).
+    /// 제작대·상점·편지·지도가 열려 있으면 모두 멈춘다 (임시-18, 임시-37: 18:00도 오지 않는다).
     pub fn update_with_time_scale(&mut self, input: &PlayerInput, dt: f32, time_scale: f32) -> Vec<GameEvent> {
         let mut events = std::mem::take(&mut self.waiting_events);
         let crafting = self.crafting.is_open();
         let shopping = self.shop.is_open();
-        if self.is_over() || (crafting && CRAFTING_PAUSES_GAME) || (shopping && SHOP_PAUSES_GAME) {
+        if self.is_over() || (crafting && CRAFTING_PAUSES_GAME) || (shopping && SHOP_PAUSES_GAME) || self.open_paper.is_some() {
             self.forget_mining();
             return events;
         }
@@ -780,7 +790,7 @@ impl Game {
     /// 둘 다 있으면 엔더열매가 먼저다. 폰 쿵 버튼(`SLAM_BUTTON_TEXT`)과 머리 위 E는 Some일 때만 보인다.
     /// 쿵은 E 키나 캐기 버튼(`mine_held`)을 새로 누르면 일어난다. 몬스터 세계에서는 어디서나 된다 (US-153).
     pub fn slam_power_here(&self) -> Option<SlamPower> {
-        if self.is_over() || self.math.is_open() || self.crafting.is_open() || self.shop.is_open() || self.in_cave {
+        if self.is_over() || self.a_window_is_open() || self.in_cave {
             return None;
         }
         if self.usable_in_reach().is_some() {
@@ -834,9 +844,14 @@ impl Game {
         std::mem::take(&mut self.item_events)
     }
 
-    /// 지금 포션·주사기총·엔더열매를 쓸 수 있는 때인지: 판이 끝났거나, 상점·제작대·수학 문제 창이 열려 있으면 false.
+    /// 지금 포션·주사기총·엔더열매를 쓸 수 있는 때인지: 판이 끝났거나, 상점·제작대·수학 문제·편지·지도 창이 열려 있으면 false.
     fn can_use_potion_now(&self) -> bool {
-        !self.is_over() && !self.shop.is_open() && !self.crafting.is_open() && !self.math.is_open()
+        !self.is_over() && !self.a_window_is_open()
+    }
+
+    /// 수학 문제, 제작대, 상점, 편지, 지도 가운데 하나라도 열려 있으면 true.
+    fn a_window_is_open(&self) -> bool {
+        self.math.is_open() || self.crafting.is_open() || self.shop.is_open() || self.open_paper.is_some()
     }
 
     /// 포션 키(R·T)나 폰 포션 버튼을 눌렀을 때 부른다 (US-071, 부모님 결정: 포션은 다른 키로 먹는다).
@@ -1014,11 +1029,11 @@ impl Game {
     }
 
     /// 지금 E 키나 캐기 버튼을 누르면 쓸 것: 몸 양쪽(등 뒤 포함) `MINE_REACH` 안에서 가장 가까운 하나 (임시-16, 임시-36).
-    /// 집 문과 도깨비 상점 문은 바로 앞에 섰을 때다 (`is_in_front_of_door`, 부모님 결정 2026-11-15).
+    /// 집 문과 도깨비 상점 문, 우체통은 바로 앞에 섰을 때다 (`is_in_front_of_door`, 부모님 결정 2026-11-15).
     /// 거리가 같으면 바라보는 쪽을 먼저 쓴다.
-    /// 판이 끝났거나 수학 문제·제작대가 열려 있으면 None이다. 폰 버튼은 Some일 때만 보인다 (글은 `button_text`).
+    /// 판이 끝났거나 창이 열려 있으면 None이다. 폰 버튼은 Some일 때만 보인다 (글은 `button_text`).
     pub fn usable_in_reach(&self) -> Option<Usable> {
-        if self.is_over() || self.math.is_open() || self.crafting.is_open() || self.shop.is_open() {
+        if self.is_over() || self.a_window_is_open() {
             return None;
         }
         let ready = |list: &[Mineable]| -> Vec<(usize, Rect)> {
@@ -1038,6 +1053,7 @@ impl Game {
             spots.extend(self.world.house_door().map(|rect| (Usable::HouseDoor, rect)));
             spots.extend(ready(&self.gathering.trees).into_iter().map(|(i, rect)| (Usable::Tree(i), rect)));
             spots.extend(self.gate_here().map(|gate| (Usable::Gate, gate.door())));
+            spots.extend(self.postbox().filter(|_| self.letter_has_come()).map(|rect| (Usable::Postbox, rect)));
         }
         spots.extend(self.antenna_here().map(|rect| (Usable::Antenna, rect)));
         let body = self.player.rect();
@@ -1047,7 +1063,7 @@ impl Game {
             Facing::Left => dx(rect) > 0.0,
         };
         let is_reached = |thing: &Usable, rect: &Rect| match thing {
-            Usable::HouseDoor | Usable::DokkaebiShopDoor => is_in_front_of_door(body, *rect),
+            Usable::HouseDoor | Usable::DokkaebiShopDoor | Usable::Postbox => is_in_front_of_door(body, *rect),
             _ => is_reached_on_either_side(body, MINE_REACH, *rect),
         };
         spots
@@ -1095,6 +1111,9 @@ impl Game {
             // 도깨비가 남아 있어도 들어간다 (US-160).
             Usable::DokkaebiShopDoor => self.open_shop(ShopKind::Dokkaebi),
             Usable::Antenna => self.pick_antenna(),
+            Usable::Postbox => {
+                self.open_letter();
+            }
             Usable::Gate => self.enter_monster_world(),
             Usable::ReturnGate => self.leave_monster_world(|at| MonsterWorldEvent::LeftByGate { at }),
         }
@@ -1518,12 +1537,139 @@ impl Game {
         (away <= ANTENNA_HINT_RANGE).then_some(1.0 - away / ANTENNA_HINT_RANGE)
     }
 
-    /// 안테나가 가방에 들어오고 맵에서 사라진다.
+    /// 안테나가 가방에 들어오고 맵에서 사라진다. 있던 자리는 지도가 기억한다.
     fn pick_antenna(&mut self) {
-        if let Some(antenna) = self.antenna.take() {
+        if let Some(antenna) = self.unpicked_antenna() {
             self.gathering.bag.has_antenna = true;
             self.gather_events.push(GatherEvent::AntennaPicked { at: antenna.rect.center() });
         }
+    }
+
+    /// 안테나를 주운 뒤에 이어지는 글 (US-162). 저승문을 아직 열 수 없는 날이면 "내일 밤에"라고 한다.
+    pub fn antenna_how_text(&self) -> &'static str {
+        if self.clock.day_number() < GATE_FIRST_DAY {
+            ANTENNA_HOW_FIRST_DAY_TEXT
+        } else {
+            ANTENNA_HOW_TEXT
+        }
+    }
+
+    /// 귀요미 우체통의 네모 (US-148). 화면은 이것이 Some일 때만 그린다. 동굴과 몬스터 세계에서는 None이다.
+    pub fn postbox(&self) -> Option<Rect> {
+        self.here().postbox()
+    }
+
+    /// 편지가 올 날이 됐는지 (`LETTER_FIRST_DAY`).
+    fn letter_has_come(&self) -> bool {
+        self.clock.day_number() >= LETTER_FIRST_DAY
+    }
+
+    /// 아직 안 읽은 편지가 와 있으면 true: 화면이 우체통에 새 편지 표시를 그린다.
+    pub fn has_new_letter(&self) -> bool {
+        self.postbox().is_some() && self.letter_has_come() && !self.has_map() && !self.is_letter_open()
+    }
+
+    pub fn is_letter_open(&self) -> bool {
+        self.open_paper == Some(Paper::Letter)
+    }
+
+    /// 편지를 편다. 우체통 앞에서 E 키나 "편지 보기" 버튼을 새로 누르면 `use_thing`이 부른다. 몇 번이든 다시 볼 수 있다.
+    /// 우체통이 없는 곳이거나, 다른 창이 열렸거나, 판이 끝났으면 false다.
+    pub fn open_letter(&mut self) -> bool {
+        if !self.can_use_potion_now() || self.postbox().is_none() || !self.letter_has_come() {
+            return false;
+        }
+        self.open_paper = Some(Paper::Letter);
+        true
+    }
+
+    /// 편지를 닫는다. 처음이면 지도가 가방에 생기고 `GatherEvent::LetterReceived`가 온다.
+    pub fn close_letter(&mut self) {
+        if !self.is_letter_open() {
+            return;
+        }
+        self.open_paper = None;
+        if !self.has_map() {
+            self.gathering.bag.has_map = true;
+            self.gather_events.push(GatherEvent::LetterReceived);
+        }
+    }
+
+    /// 지도가 가방에 있으면 true (US-149).
+    pub fn has_map(&self) -> bool {
+        self.gathering.bag.has_map
+    }
+
+    pub fn is_map_open(&self) -> bool {
+        self.open_paper == Some(Paper::Map)
+    }
+
+    /// 지도를 지금 펼 수 없는 이유. 펼 수 있으면 None이다. 밤에도, 동굴 안에서도 펼 수 있다.
+    /// 다른 창이 열렸거나 판이 끝났을 때도 None이다 (`why_cant_use`와 같다).
+    pub fn why_cant_open_map(&self) -> Option<CantOpenMap> {
+        if !self.can_use_potion_now() {
+            None
+        } else if !self.has_map() {
+            Some(CantOpenMap::NoMap)
+        } else if self.is_in_monster_world() {
+            Some(CantOpenMap::InMonsterWorld)
+        } else {
+            None
+        }
+    }
+
+    /// 가방에서 지도를 편다. 못 펴면 false다.
+    pub fn open_map(&mut self) -> bool {
+        if !self.can_use_potion_now() || self.why_cant_open_map().is_some() {
+            return false;
+        }
+        self.open_paper = Some(Paper::Map);
+        true
+    }
+
+    pub fn close_map(&mut self) {
+        if self.is_map_open() {
+            self.open_paper = None;
+        }
+    }
+
+    /// 펴 놓은 지도에 그릴 것. 지도가 닫혀 있으면 None이다.
+    pub fn map_view(&self) -> Option<MapView> {
+        if !self.is_map_open() {
+            return None;
+        }
+        // 동굴 안에 있는 것은 동굴 입구에 그린다.
+        let on_map = |in_cave: bool, x: f32| self.world.wrap_x(if in_cave { CAVE_ENTRANCE_X } else { x }) / self.world.width;
+        let antenna = self.antenna.filter(|_| self.antenna_is_on);
+        Some(MapView {
+            player: on_map(self.in_cave, self.player.rect().center().x),
+            antenna: antenna.map(|a| on_map(a.place == AntennaPlace::Cave, a.rect.center().x)),
+            antenna_place: antenna.map(|a| a.place),
+            antenna_found: self.gathering.bag.has_antenna,
+        })
+    }
+
+    /// 우체통 바로 앞으로 옮긴다 (`?qa` 전용). 동굴 안이면 먼저 나온다.
+    /// 몬스터 세계에 있거나, 창이 열렸거나, 판이 끝났으면 아무 일 없이 false다.
+    pub fn go_to_postbox(&mut self) -> bool {
+        let Some(postbox) = self.world.postbox().filter(|_| self.can_use_potion_now() && !self.is_in_monster_world()) else {
+            return false;
+        };
+        if self.in_cave {
+            self.leave_cave();
+        }
+        self.gathering.stop_mining();
+        self.put_player_on_ground(postbox.center().x);
+        true
+    }
+
+    /// 편지를 읽지 않고 지도를 바로 가방에 넣는다 (`?qa` 전용). 편지는 읽은 것이 된다. 판이 끝났으면 아무 일 없이 false다.
+    pub fn put_map_in_bag(&mut self) -> bool {
+        if self.is_over() {
+            return false;
+        }
+        self.gathering.bag.has_map = true;
+        true
     }
 
     /// 안테나를 켜고 플레이어 앞 땅으로 옮긴다 (`?qa` 전용). 앞이 막혔으면 뒤에, 뒤도 막혔으면 조금 더 먼 빈자리에 놓는다.
@@ -1558,9 +1704,9 @@ impl Game {
     }
 
     /// 안테나를 쓰면 저승문이 안 열리는 이유. 열 수 있으면 None이다.
-    /// 제작대·문제 창이 열렸거나 판이 끝났을 때도 None이다: 그때는 안내 글 없이 아무 일도 없다 (`why_cant_use`와 같다).
+    /// 제작대·문제·편지·지도 창이 열렸거나 판이 끝났을 때도 None이다: 그때는 안내 글 없이 아무 일도 없다 (`why_cant_use`와 같다).
     pub fn why_cant_open_gate(&self) -> Option<CantOpenGate> {
-        if self.is_over() || self.crafting.is_open() || self.math.is_open() {
+        if self.is_over() || self.crafting.is_open() || self.math.is_open() || self.open_paper.is_some() {
             None
         } else if !self.gathering.bag.has_antenna {
             Some(CantOpenGate::NoAntenna)
@@ -1580,8 +1726,8 @@ impl Game {
 
     /// 가방에서 안테나를 쓴다: 바로 옆에 저승문이 열린다. 안테나는 가방에 남는다. 안 열렸으면 false다.
     pub fn use_antenna(&mut self) -> bool {
-        // 이 셋이면 이유 없이 아무 일도 없다 (`why_cant_open_gate`가 None을 준다).
-        if self.is_over() || self.crafting.is_open() || self.math.is_open() || self.why_cant_open_gate().is_some() {
+        // 판이 끝났거나 창이 열려 있으면 이유 없이 아무 일도 없다 (`why_cant_open_gate`가 None을 준다).
+        if !self.can_use_potion_now() || self.why_cant_open_gate().is_some() {
             return false;
         }
         let gate = Gate::beside_player(&self.world, self.player.rect(), self.clock.day_number());
@@ -1609,7 +1755,10 @@ impl Game {
         if self.in_cave {
             self.leave_cave();
         }
-        self.antenna = None;
+        if !self.gathering.bag.has_antenna {
+            // 줍지 않고 받은 안테나라 있던 자리가 없다.
+            self.antenna = None;
+        }
         self.gathering.bag.has_antenna = true;
         // 하루는 낮과 밤 두 구간이라 1일째 아침부터 세어도 이만큼이면 된다.
         for _ in 0..GATE_FIRST_DAY * 2 {

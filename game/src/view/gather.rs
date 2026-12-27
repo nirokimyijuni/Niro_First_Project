@@ -284,6 +284,7 @@ fn usable_rect(game: &Game, usable: Usable, view_x: f32) -> Option<Rect> {
         Usable::ReturnGate => game.return_gate_here()?.door(),
         Usable::Cube(i) => *game.cubes_here().get(i)?,
         Usable::DokkaebiShopDoor => dokkaebi_shop_door(),
+        Usable::Postbox => game.postbox()?,
     };
     Some(nearest_copy(r, view_x))
 }

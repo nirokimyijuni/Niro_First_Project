@@ -92,11 +92,15 @@ pub enum QaAction {
     Club,
     /// 도깨비 감투를 가방에 넣는다 (US-161)
     Hats,
+    /// 우체통 앞으로 간다 (US-148)
+    ToPostbox,
+    /// 편지를 읽지 않고 지도를 가방에 넣는다 (US-149)
+    MapInBag,
 }
 
 impl QaAction {
     /// 숫자 키 순서 (1~9, 0)
-    pub const ALL: [QaAction; 33] = [
+    pub const ALL: [QaAction; 35] = [
         QaAction::Coins,
         QaAction::Materials,
         QaAction::Items,
@@ -130,6 +134,8 @@ impl QaAction {
         QaAction::ToShopDoor,
         QaAction::Club,
         QaAction::Hats,
+        QaAction::ToPostbox,
+        QaAction::MapInBag,
     ];
 
     pub fn label(self) -> &'static str {
@@ -163,12 +169,14 @@ impl QaAction {
             QaAction::ToShopDoor => "도깨비 상점 문 앞",
             QaAction::Club => "도깨비 방망이",
             QaAction::Hats => "감투 3개",
+            QaAction::ToPostbox => "우체통 앞",
+            QaAction::MapInBag => "지도 받기",
         }
     }
 
     /// 원래 맵이나 동굴 자리로 옮기거나 거기에 무엇을 놓는 칸. 몬스터 세계에서는 막는다: x가 원래 맵과 달라서 주인공이 땅 밖에 서게 된다.
     fn needs_the_map(self) -> bool {
-        matches!(self, QaAction::ToCave | QaAction::ToBox | QaAction::Dokkaebi | QaAction::AntennaOn | QaAction::AntennaHere | QaAction::GateNight | QaAction::ToMonsterWorld)
+        matches!(self, QaAction::ToCave | QaAction::ToBox | QaAction::Dokkaebi | QaAction::AntennaOn | QaAction::AntennaHere | QaAction::GateNight | QaAction::ToMonsterWorld | QaAction::ToPostbox)
     }
 
     /// 몬스터 세계에서만 되는 칸
@@ -358,6 +366,12 @@ pub fn apply(game: &mut Game, action: QaAction) -> Option<CombatEvent> {
         }
         QaAction::Hats => {
             game.put_hats_in_bag();
+        }
+        QaAction::ToPostbox => {
+            game.go_to_postbox();
+        }
+        QaAction::MapInBag => {
+            game.put_map_in_bag();
         }
         quiz => {
             if let Some(kind) = quiz.quiz_kind() {
@@ -720,6 +734,16 @@ mod tests {
         assert_eq!(g.shop.hats(), 3);
         let price: u32 = ShopKind::Dokkaebi.items().iter().map(|i| i.price()).sum();
         assert!(QA_COINS >= price, "둘 다 살 수 있다");
+    }
+
+    #[test]
+    fn postbox_cells_go_there_and_give_the_map() {
+        let mut g = game();
+        apply(&mut g, QaAction::ToPostbox);
+        assert_eq!(g.usable_in_reach(), Some(Usable::Postbox));
+        assert!(!g.has_map());
+        apply(&mut g, QaAction::MapInBag);
+        assert!(g.has_map() && !g.has_new_letter());
     }
 
     #[test]

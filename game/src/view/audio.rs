@@ -98,6 +98,8 @@ pub struct WindowFlags {
     pub help: bool,
     pub craft: bool,
     pub shop: bool,
+    /// 편지나 지도 (US-148·149)
+    pub paper: bool,
 }
 
 /// 창이 열리면 "창 열림", 닫히면 "창 닫힘". 물음표 안내는 열릴 때 버튼 소리.
@@ -122,6 +124,7 @@ impl WindowSounds {
         edge(before.help, now.help, Sfx::ButtonClick);
         edge(before.craft, now.craft, Sfx::WindowOpen);
         edge(before.shop, now.shop, Sfx::WindowOpen);
+        edge(before.paper, now.paper, Sfx::WindowOpen);
         out
     }
 }

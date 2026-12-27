@@ -44,6 +44,7 @@ use view::touch::{
 };
 use view::screen::Letterbox;
 use view::screens;
+use view::postbox::{draw_letter, letter_tap_at, LetterTap};
 use view::shop::{draw_shop, shop_tap_at, ShopView};
 use logic::shop::ShopEvent;
 use view::text::TextPainter;
@@ -200,7 +201,24 @@ fn update_with_time_scale(game: &mut Game, input: &PlayerInput, dt: f32, time_sc
 
 /// 게임 화면을 덮는 창이 하나라도 열려 있는지.
 fn window_is_up(game: &Game, paused: bool, bag_open: bool, help_open: bool, qa_open: bool) -> bool {
-    game.math.is_open() || game.crafting.is_open() || game.shop.is_open() || paused || bag_open || help_open || qa_open
+    game.math.is_open() || game.crafting.is_open() || game.shop.is_open() || paper_is_open(game) || paused || bag_open || help_open || qa_open
+}
+
+/// 초대장이나 지도가 펴져 있는지 (US-148·149).
+fn paper_is_open(game: &Game) -> bool {
+    game.is_letter_open() || game.is_map_open()
+}
+
+/// 펴진 초대장이나 지도에서 받은 입력. 초대장의 "지도 보기"는 초대장을 닫고 바로 지도를 편다.
+fn use_paper(game: &mut Game, tap: Option<Vec2>, close_key: bool) {
+    let letter_tap = tap.filter(|_| game.is_letter_open()).and_then(letter_tap_at);
+    if close_key || letter_tap.is_some() || (game.is_map_open() && tap.is_some_and(view::map::close_pressed)) {
+        game.close_letter();
+        game.close_map();
+    }
+    if letter_tap == Some(LetterTap::ToMap) {
+        game.open_map();
+    }
 }
 
 /// 지금 보이는 폰 버튼들: 공격, 바꾸기(무기), 캐기(쓸 것), 큐브(몬스터 세계에서 가졌을 때).
@@ -448,7 +466,9 @@ async fn main() {
         let craft_open = !quiz_open && matches!(&scene, Scene::Play { game, ended: None, .. } if game.crafting.is_open());
         // 상점 화면도 같다 (US-062): 물건을 누르던 손가락이 조이스틱·버튼이 되지 않고, 걷기·공격이 게임에 들어가지 않는다.
         let shop_open = !quiz_open && !craft_open && matches!(&scene, Scene::Play { game, ended: None, .. } if game.shop.is_open());
-        let window_open = quiz_open || craft_open || shop_open;
+        // 초대장과 지도도 같다 (US-148·149)
+        let paper_open = matches!(&scene, Scene::Play { game, ended: None, .. } if paper_is_open(game));
+        let window_open = quiz_open || craft_open || shop_open || paper_open;
         // 멈춤 창 (부모님 요청): 창처럼 손가락은 메뉴 탭으로만 받는다
         let paused_now = matches!(&scene, Scene::Play { paused: true, ended: None, .. });
         // QA 창도 멈춤처럼: 손가락은 메뉴 탭으로만, logic은 부르지 않는다
@@ -667,6 +687,10 @@ async fn main() {
                         // 상점 화면의 Esc도 상점만 닫는다 (US-062). 문 앞에 그대로 서 있다.
                         shop_view.apply(game, view::shop::ShopTap::Close);
                         None
+                    } else if paper_open && back.is_some() {
+                        // 초대장과 지도의 Esc도 그 창만 닫는다
+                        use_paper(game, None, true);
+                        None
                     } else if back == Some(BackAction::Pause) {
                         // 게임 중·문제 창의 Esc나 폰 "멈춤"·"◀ 고르기": 바로 나가지 않고 멈춤 창을 띄운다 (부모님 요청 2026-11-14)
                         // 문제 창은 그대로 열려 있고, 이어서 하면 그 창으로 돌아온다
@@ -711,6 +735,8 @@ async fn main() {
                                 shop_view.apply(game, tap);
                                 mixer.request_opt(shop_view.take_sfx());
                             }
+                        } else if paper_open {
+                            use_paper(game, menu.tap, menu.confirm);
                         } else {
                             // 시험용 단축: Shift+숫자 키 1~9·0, 또는 "QA" 표를 누르면 QA 창 (?qa일 때만)
                             if ended.is_none() {
@@ -814,7 +840,8 @@ async fn main() {
                                 GatherEvent::Mined { what, .. } => gathered.on_mined(what, !game.gathering.bag.has_pickaxe && game.world.workbench().is_some()),
                                 GatherEvent::PushedOutOfCave => effects.show_message(config::CAVE_NIGHT_OUT_TEXT),
                                 GatherEvent::CaveClosed => effects.show_message(config::CAVE_CLOSED_TEXT),
-                                GatherEvent::AntennaPicked { at } => effects.on_antenna_found(at),
+                                GatherEvent::AntennaPicked { at } => effects.on_antenna_found(at, game.antenna_how_text()),
+                                GatherEvent::LetterReceived => effects.on_letter_received(game.player.rect().center()),
                                 GatherEvent::GateOpened { at } => effects.on_gate_opened(at),
                                 GatherEvent::GateClosed { at } => effects.gate.on_closed(at),
                                 GatherEvent::CraftingOpened => gathered.craft = view::craft::CraftView::opened(game.crafting.chosen()),
@@ -883,8 +910,8 @@ async fn main() {
                         prev_quiz_open = quiz_now;
                         let mining = game.mining_progress().map(|_| if game.in_cave || game.is_in_monster_world() { Material::Iron } else { Material::Wood });
                         mixer.request_opt(mining_sound.update(dt, mining));
-                        // 이번 프레임에 상점이 열렸으면 그때부터 멈춘다
-                        update_screen_effects(effects, gathered, dt, window_open || game.shop.is_open(), just_cleared);
+                        // 이번 프레임에 상점이나 편지가 열렸으면 그때부터 멈춘다
+                        update_screen_effects(effects, gathered, dt, window_open || game.shop.is_open() || paper_is_open(game), just_cleared);
                         None
                     }
                 }
@@ -911,7 +938,7 @@ async fn main() {
         // 소리 (US-112~117): 창이 열리고 닫힐 때, 설정 저장, 음악, 효과음. 멈춤 창이 떠 있으면 효과음은 막히고 음악은 작아진다.
         let window_flags = match &scene {
             Scene::Play { game, bag, help, ended: None, .. } => {
-                WindowFlags { bag: bag.open, help: help.is_open(), craft: game.crafting.is_open(), shop: game.shop.is_open() }
+                WindowFlags { bag: bag.open, help: help.is_open(), craft: game.crafting.is_open(), shop: game.shop.is_open(), paper: paper_is_open(game) }
             }
             _ => WindowFlags::default(),
         };
@@ -977,6 +1004,10 @@ async fn main() {
                     draw_craft(&text, game, &gathered.craft, &assets.m6);
                 } else if ended.is_none() && game.shop.is_open() {
                     draw_shop(&text, game, shop_view, &assets.m6, touch_mode);
+                } else if ended.is_none() && game.is_letter_open() {
+                    draw_letter(&text, &assets.m6.postbox, touch_mode);
+                } else if let Some(map) = game.map_view().filter(|_| ended.is_none()) {
+                    view::map::draw_map(&text, &map, &assets.m6.antenna, touch_mode);
                 } else if ended.is_none() && *paused {
                     draw_pause(&text, touch_mode, *pause_pick, (pause_buddy_texture(&assets, *pause_buddy), get_time() as f32), (sound.is_on(), sound.music_percent(), sound.effects_percent()));
                 } else if ended.is_none() && bag.open {
@@ -987,7 +1018,7 @@ async fn main() {
                     draw_touch_controls(&text, &touch, &buttons_now(game), label.unwrap_or(""));
                 }
                 if ended.is_none() {
-                    let a_window_is_up = game.math.is_open() || game.crafting.is_open() || game.shop.is_open() || *paused || bag.open || qa.open;
+                    let a_window_is_up = window_is_up(game, *paused, bag.open, false, qa.open);
                     if !a_window_is_up && !help.is_open() && view::cube::button_shown(game) {
                         view::cube::draw_button_face(&text, &assets.m6.cube, game.gathering.bag.cubes, touch_mode);
                     }
@@ -1004,7 +1035,7 @@ async fn main() {
                 }
                 if ended.is_none() {
                     // 창(문제·제작대·상점·멈춤·가방)이 열려 있으면 QA 표를 숨긴다: 그때는 눌러도 안 열리고 창의 칸을 가린다 (BUG-031)
-                    let window_or_pause = game.math.is_open() || game.crafting.is_open() || game.shop.is_open() || *paused || bag.open;
+                    let window_or_pause = window_is_up(game, *paused, bag.open, false, false);
                     if !window_or_pause {
                         view::qa::draw_badge(&text, &qa);
                     }
@@ -1364,6 +1395,29 @@ mod tests {
         }
         assert!(g.is_cleared() && words > 0, "아침에 자동차에서 내린 글이 왔다");
         assert_eq!(effects.message(), None, "클리어 화면에는 클리어 글만 있다");
+    }
+
+    #[test]
+    fn invitation_opens_the_map_and_words_wait_until_it_closes() {
+        let mut g = Game::new(CharacterKind::Niro, SEED);
+        let find = |hit: &dyn Fn(Vec2) -> bool| (0..540 * 960).map(|i| vec2((i % 960) as f32, (i / 960) as f32)).find(|p| hit(*p)).unwrap();
+        let to_map = find(&|p| letter_tap_at(p) == Some(LetterTap::ToMap));
+        assert!(g.go_to_postbox() && g.open_letter() && paper_is_open(&g));
+        assert!(window_is_up(&g, false, false, false, false));
+        use_paper(&mut g, Some(vec2(2.0, 2.0)), false);
+        assert!(g.is_letter_open(), "빈 곳을 눌러도 그대로");
+        use_paper(&mut g, Some(to_map), false);
+        assert!(g.is_map_open() && g.has_map(), "닫히면서 받은 지도가 바로 펴진다");
+        use_paper(&mut g, Some(find(&view::map::close_pressed)), false);
+        assert!(!paper_is_open(&g));
+        assert_eq!(g.take_gather_events(), vec![GatherEvent::LetterReceived]);
+        // 다시 읽고 Esc나 Enter로 닫으면 글이 또 나오지 않는다
+        assert!(g.open_letter());
+        use_paper(&mut g, None, true);
+        assert!(!paper_is_open(&g) && g.take_gather_events().is_empty());
+        let mut effects = Effects::new();
+        effects.on_letter_received(Vec2::ZERO);
+        assert_eq!(effects.message(), Some(config::LETTER_RECEIVED_TEXT));
     }
 
     #[test]
