@@ -644,13 +644,14 @@ fn the_hat_goes_on_through_the_gates_and_the_cube_still_works() {
 
 // ---- 일반 플레이와 `?qa` ----
 
+/// D136 (US-162): 일반 플레이에서도 몬스터 세계에 갈 수 있게 되어 이름을 바꿨다 (전: normal_play_never_sees_the_new_things).
 #[test]
-fn normal_play_never_sees_the_new_things() {
+fn the_new_things_are_never_on_the_beach_map() {
     for seed in 0..5 {
         let mut g = Game::new(CharacterKind::Niro, seed);
         run(&mut g, 20.0);
         assert!(!g.weapons.has(Weapon::DokkaebiClub) && g.shop.hats() == 0 && !g.is_hidden_from_monsters());
-        assert!(g.why_cant_open_gate().is_some(), "안테나가 없어서 문을 못 연다");
+        assert!(g.why_cant_open_gate().is_some(), "안테나를 안 주워서 문을 못 연다");
         for step in 0..(g.world.width / 40.0) as usize {
             stand_at(&mut g, step as f32 * 40.0);
             assert_ne!(g.usable_in_reach(), Some(Usable::DokkaebiShopDoor));

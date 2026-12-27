@@ -51,11 +51,11 @@ const WOOD: Color = Color::new(0.62, 0.40, 0.20, 1.0);
 const ROOF: Color = Color::new(0.90, 0.36, 0.30, 1.0);
 const CARD_FILL: Color = Color::new(1.0, 1.0, 1.0, 0.92);
 const CARD_LINE: Color = Color::new(0.95, 0.62, 0.15, 1.0);
-const CARD_OFF_FILL: Color = Color::new(0.86, 0.83, 0.79, 0.9);
+const CARD_OFF_FILL: Color = Color::new(0.62, 0.55, 0.50, 1.0);
 const CARD_OFF_LINE: Color = Color::new(0.62, 0.58, 0.54, 1.0);
-/// 못 사는 칸 위에 덮어서 흐리게
+/// 못 사는 칸의 그림에만 덮어서 흐리게
 const FADE: Color = Color::new(0.93, 0.90, 0.85, 0.6);
-const REASON: Color = Color::new(1.0, 0.62, 0.22, 1.0);
+const REASON: Color = Color::new(1.0, 0.80, 0.40, 1.0);
 const HAPPY: Color = Color::new(1.0, 0.86, 0.22, 1.0);
 const CLOSE_FILL: Color = Color::new(0.30, 0.62, 0.90, 1.0);
 
@@ -395,17 +395,20 @@ pub fn draw_shop(text: &TextPainter, game: &Game, view: &ShopView, art: &M6Art, 
         }
         draw_card(r, row.can_buy);
         draw_item_icon(row.item, art, vec2(r.center().x, r.y + 58.0), 84.0, t);
+        // 못 살 때도 그림만 흐리게: 이름과 값은 읽고 코인을 모을 수 있게 (BUG-057)
+        if row.reason.is_some() {
+            draw_rectangle(r.x + 6.0, r.y + 6.0, r.w - 12.0, 98.0, FADE);
+        }
         let price_w = PRICE_SIZE * 0.55 + text.width(&row.price.to_string(), PRICE_SIZE);
         draw_price(text, "", row.price, vec2(r.center().x - price_w / 2.0, r.y + 124.0), PRICE_SIZE, t);
         let lines = name_lines(text, row.name, NAME_SIZE, r.w - 16.0);
         for (k, line) in lines.iter().enumerate() {
-            let y = if lines.len() == 1 { r.y + 180.0 } else { r.y + 166.0 + k as f32 * 30.0 };
+            let y = if lines.len() == 1 { r.y + 180.0 } else { r.y + 163.0 + k as f32 * 28.0 };
             text.centered(line, r.center().x, y, fit_text(text, line, NAME_SIZE, r.w - 16.0), WHITE);
         }
         if let Some(reason) = row.reason {
-            draw_rectangle(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0, FADE);
             let words = reason.text();
-            text.centered(words, r.center().x, r.y + 220.0, fit_text(text, words, REASON_SIZE, r.w - 12.0), REASON);
+            text.centered(words, r.center().x, r.y + 222.0, fit_text(text, words, REASON_SIZE, r.w - 12.0), REASON);
         }
     }
 
@@ -423,11 +426,12 @@ pub fn draw_shop(text: &TextPainter, game: &Game, view: &ShopView, art: &M6Art, 
         text.left(&title, r.x + 88.0, r.y + 46.0, fit_text(text, &title, NAME_SIZE, r.w - 96.0), WHITE);
         draw_price(text, "+", row.price, vec2(r.x + 102.0, r.y + 76.0), 28.0, t);
         if let Some(reason) = row.reason {
-            match kind {
-                ShopKind::House => draw_rectangle(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0, FADE),
-                // 광석 그림만 흐리게: 이름과 값은 팔 것이 없어도 읽힌다
-                ShopKind::Dokkaebi => draw_circle(r.x + 44.0, r.y + 44.0, 28.0, Color { a: 0.55, ..DOKKAEBI_CARD }),
-            }
+            // 광석 그림만 흐리게: 이름과 값은 팔 것이 없어도 읽힌다 (BUG-057)
+            let cover = match kind {
+                ShopKind::House => FADE,
+                ShopKind::Dokkaebi => Color { a: 0.55, ..DOKKAEBI_CARD },
+            };
+            draw_circle(r.x + 44.0, r.y + 44.0, 28.0, cover);
             let words = reason.text();
             text.centered(words, r.center().x, r.y + 126.0, fit_text(text, words, REASON_SIZE, r.w - 12.0), REASON);
         }

@@ -123,8 +123,9 @@ fn nothing_happens_while_a_window_is_open_or_the_run_is_over() {
     assert!(g.why_cant_open_gate().is_none() && !g.use_antenna());
 }
 
+/// D136 (US-162): 일반 플레이에서도 안테나를 주울 수 있게 되어 이름을 바꿨다 (전: normal_play_cannot_open_the_gate_yet).
 #[test]
-fn normal_play_cannot_open_the_gate_yet() {
+fn without_picking_the_antenna_the_gate_cannot_be_opened() {
     let mut g = new_game(1);
     go_to(&mut g, 2, true, 1.0);
     assert!(!g.use_antenna());

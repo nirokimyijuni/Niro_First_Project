@@ -3,6 +3,10 @@
 //! 꺼진 그림 위에 빛나는 그림을 천천히 진해졌다 옅어졌다 겹쳐 그린다. 막대가 어두워서 밤에도 보이게 뒤에 둥근 빛을 깐다.
 
 use super::assets::FileResult;
+use super::touch::draw_star;
+use crate::config::ANTENNA_BEEP_SECONDS;
+use crate::logic::antenna::AntennaPlace;
+use crate::logic::game::Game;
 use macroquad::prelude::*;
 
 /// 그림 파일 (꺼진 모습, 빛나는 모습). 원본은 `art/three/antenna/`.
@@ -22,6 +26,57 @@ const LIGHT: Color = Color::new(1.0, 0.88, 0.42, 1.0);
 const HALO_RADIUS: (f32, f32) = (0.25, 0.85);
 const HALO_RINGS: usize = 10;
 const HALO_ALPHA: f32 = 0.06;
+
+/// "삐삐" 글과 반짝임이 한 번 보이는 초
+const BEEP_SHOW_SECONDS: f32 = 0.7;
+
+/// 안테나 힌트 (US-162): 가까이 가면 "삐삐"와 반짝임이 가까울수록 자주 나온다. 얼마나 가까운지는 `Game::antenna_hint`가 정한다.
+#[derive(Debug, Default)]
+pub struct AntennaBeep {
+    /// 이번 "삐삐"가 시작되고 지난 초. 힌트가 없으면 None.
+    age: Option<f32>,
+}
+
+impl AntennaBeep {
+    /// 프레임마다 한 번. 창이 열렸거나 판이 끝났으면 `hint`에 None을 넣는다.
+    pub fn update(&mut self, dt: f32, hint: Option<f32>) {
+        self.age = hint.map(|near| match self.age {
+            Some(age) if age + dt < beep_every(near) => age + dt,
+            _ => 0.0,
+        });
+    }
+
+    /// 지금 보이는 진하기 (0~1). 부드럽게 나타났다 사라진다. 쉬는 동안은 None.
+    pub fn strength(&self) -> Option<f32> {
+        let age = self.age.filter(|age| *age < BEEP_SHOW_SECONDS)?;
+        Some((age / BEEP_SHOW_SECONDS * std::f32::consts::PI).sin().max(0.0))
+    }
+}
+
+/// `near`(0 = 끝자락, 1 = 바로 앞)일 때 "삐삐" 사이의 초.
+fn beep_every(near: f32) -> f32 {
+    let (far, close) = ANTENNA_BEEP_SECONDS;
+    far + (close - far) * near.clamp(0.0, 1.0)
+}
+
+/// 반짝일 자리 (지금 있는 곳의 좌표): 안테나, 안테나가 동굴 안인데 밖에 있으면 동굴 입구.
+pub fn beep_spot(game: &Game) -> Option<Rect> {
+    match game.antenna_here() {
+        Some(r) => Some(r),
+        None if game.antenna_place() == Some(AntennaPlace::Cave) && !game.in_cave => game.world.cave_entrance(),
+        None => None,
+    }
+}
+
+/// 자리 `r` 위쪽 둘레에 별 다섯 개가 커졌다 작아진다.
+pub fn draw_beep_sparkles(r: Rect, strength: f32) {
+    let c = r.center();
+    for i in 0..5 {
+        let a = std::f32::consts::PI * (1.0 + (i as f32 + 0.5) / 5.0);
+        let at = c + vec2(a.cos() * (r.w * 0.5 + 16.0), a.sin() * (r.h * 0.5 + 16.0));
+        draw_star(at, 5.0 + 8.0 * strength, a, Color { a: strength, ..LIGHT });
+    }
+}
 
 /// 안테나 그림 두 장. 못 받은 그림은 비어 있고 그 장만 안 그린다.
 pub struct AntennaArt {
@@ -89,7 +144,53 @@ fn draw_pictures(art: &AntennaArt, r: Rect, light: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::ANTENNA_SIZE;
+    use crate::config::{ANTENNA_HINT_RANGE, ANTENNA_SIZE};
+    use crate::logic::character::CharacterKind;
+
+    /// `near`로 `seconds`초 동안 "삐삐"가 몇 번 시작하는지
+    fn beeps_in(near: f32, seconds: u32) -> usize {
+        let mut beep = AntennaBeep::default();
+        let shown: Vec<bool> = (0..seconds * 60)
+            .map(|_| {
+                beep.update(1.0 / 60.0, Some(near));
+                beep.strength().is_some()
+            })
+            .collect();
+        shown.iter().enumerate().filter(|(i, on)| **on && (*i == 0 || !shown[i - 1])).count()
+    }
+
+    #[test]
+    fn beeps_more_often_when_nearer_but_never_flashes() {
+        let (far, middle, close) = (beeps_in(0.0, 20), beeps_in(0.5, 20), beeps_in(1.0, 20));
+        assert!(far >= 5 && far < middle && middle < close, "{far} {middle} {close}");
+        assert!(close <= 21, "1초에 한 번보다 자주 번쩍이지 않는다: {close}");
+    }
+
+    #[test]
+    fn beep_stops_at_once_without_a_hint() {
+        let mut beep = AntennaBeep::default();
+        assert_eq!(beep.strength(), None);
+        beep.update(0.1, Some(0.5));
+        beep.update(0.1, Some(0.5));
+        assert!(beep.strength().is_some());
+        beep.update(0.1, None);
+        assert_eq!(beep.strength(), None, "줍거나 창이 열리면 바로 멈춘다");
+    }
+
+    #[test]
+    fn sparkles_are_on_the_antenna_or_on_the_cave_door() {
+        let games: Vec<Game> = (0..40).map(|seed| Game::new(CharacterKind::Niro, seed)).collect();
+        let in_cave = games.iter().find(|g| g.antenna_place() == Some(AntennaPlace::Cave)).expect("동굴 안");
+        assert_eq!(beep_spot(in_cave), in_cave.world.cave_entrance());
+        let outside = games.iter().find(|g| g.antenna_here().is_some()).expect("밖");
+        assert_eq!(beep_spot(outside), outside.antenna_here());
+        // 힌트가 있으면 반짝일 자리도 늘 있다
+        for mut game in games {
+            let x = beep_spot(&game).expect("자리").center().x;
+            game.player.pos.x = x - ANTENNA_HINT_RANGE / 2.0;
+            assert!(game.antenna_hint().is_some());
+        }
+    }
 
     #[test]
     fn shine_is_slow_and_never_goes_out() {

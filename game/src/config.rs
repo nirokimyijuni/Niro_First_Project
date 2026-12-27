@@ -813,8 +813,15 @@ pub const WORKBENCH_BUTTON_TEXT: &str = "만들기";
 
 // ---- M13 안테나 (US-151, D123·D124) ----
 
-/// 일반 플레이에서 안테나가 보이고 주워지는지. 저승문(US-152)이 생기면 true로 바꾼다. 그 전에는 `?qa`에서만 켠다.
-pub const ANTENNA_IN_NORMAL_PLAY: bool = false;
+/// 일반 플레이에서 안테나가 보이고 주워지는지. 몬스터 세계로 가는 첫 고리다 (D136, US-162: 부모님 결정 2026-12-27로 켰다).
+/// false로 바꾸면 `?qa`에서만 갈 수 있다.
+pub const ANTENNA_IN_NORMAL_PLAY: bool = true;
+/// 안 주운 안테나가 이만큼 안에 있으면 힌트를 준다 (픽셀, 임시). 화면 하나는 960이다 (D136, `Game::antenna_hint`).
+pub const ANTENNA_HINT_RANGE: f32 = 600.0;
+/// 그때 주인공 머리 위에 잠깐씩 뜨는 글 (소리는 없다)
+pub const ANTENNA_BEEP_TEXT: &str = "삐삐";
+/// "삐삐"가 다시 뜰 때까지 걸리는 초: (끝자락, 바로 앞). 가까울수록 자주 뜬다 (임시)
+pub const ANTENNA_BEEP_SECONDS: (f32, f32) = (2.6, 1.0);
 /// 안테나 자리를 상자·몬스터·문제 뽑기와 따로 굴리려고 게임 시드에 섞는 값
 pub const ANTENNA_SEED_MIX: u32 = 0x5EED_0151;
 /// 안테나 크기 (가로와 세로가 같다, 픽셀)
@@ -837,6 +844,8 @@ pub const ANTENNA_QA_TRIES: usize = 20;
 /// 폰 버튼 글과 주웠을 때 글
 pub const ANTENNA_BUTTON_TEXT: &str = "줍기";
 pub const ANTENNA_FOUND_TEXT: &str = "안테나를 찾았어요!";
+/// 그다음에 한 번 이어지는 글 (US-162): 무엇을 하면 되는지
+pub const ANTENNA_HOW_TEXT: &str = "밤에 가방에서 안테나를 써 보세요!";
 
 // ---- M13 저승문 (US-152, D121~D125) ----
 

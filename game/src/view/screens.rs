@@ -3,12 +3,12 @@
 //! 플레이 중에는 logic 시계의 `sky_darkness`(0 한낮 ~ 1 한밤)로 낮 그림과 밤 그림을 부드럽게 섞는다
 //! (D9, D10): 노을 때 하늘 아래가 주황·분홍, 밤에는 남색 하늘에 별. 해·달은 시계를 따라 호를 그린다 (D31).
 
-use super::antenna::draw_antenna;
+use super::antenna::{beep_spot, draw_antenna, draw_beep_sparkles};
 use super::assets::{height_with_antenna, Assets};
 use super::boxes;
 use super::coin::draw_coins;
 use super::cube;
-use super::effects::{draw_bubble, Effects, DOKKAEBI_CALL_Y};
+use super::effects::{bubble_rect, draw_bubble, Effects, DOKKAEBI_CALL_Y};
 use super::gameover::{draw_end_panel, draw_fallen_player, EndScreen};
 use super::gate::{self, draw_gate};
 use super::hat::{HELD_WEAPON_FORWARD, HELD_WEAPON_SIZE, HELD_WEAPON_UP, HIDDEN_ALPHA};
@@ -29,6 +29,7 @@ use super::items;
 use super::shop;
 use super::skates;
 use crate::config::{
+    ANTENNA_BEEP_TEXT,
     CITIZEN_HELP_TEXT, DOKKAEBI_HELLO_TEXT, PRACTICE_MARK_BOB, PRACTICE_MARK_ABOVE, PRACTICE_MARK_COLOR, PRACTICE_MARK_RADIUS, PRACTICE_MARK_TURN_SPEED, PRACTICE_MONSTER_HEIGHT,
     PRACTICE_MONSTER_STOP_DISTANCE, PRACTICE_TINT, ZOMBIE_HEIGHT,
 };
@@ -106,6 +107,8 @@ const WEAPON_BLINK_FROM: f32 = 3.0;
 const WEAPON_BLINKS_PER_SECOND: f32 = 4.0;
 /// 일반 시민 말풍선 꼬리 끝이 머리 위로 떨어진 거리
 const CITIZEN_BUBBLE_GAP: f32 = 22.0;
+/// 안테나 힌트 "삐삐" 말풍선 꼬리와 주인공 머리(안테나 끝) 사이
+const BEEP_ABOVE_HEAD: f32 = 4.0;
 /// 멈춘 일반 시민이 고개를 돌리는 간격 (초). 멈추는 2초 동안 두어 번 두리번거린다.
 const CITIZEN_LOOK_SECONDS: f32 = 0.6;
 
@@ -603,6 +606,11 @@ pub fn draw_play(
     if let Some(r) = game.antenna_here() {
         draw_antenna(&assets.m6.antenna, if on_map { nearest_copy(r, view_x) } else { r }, time());
     }
+    // 안테나 힌트 (US-162): 안테나나 동굴 입구가 반짝인다. 화면 밖이면 그려도 안 보인다
+    let beep = effects.antenna_beep.strength();
+    if let (Some(strength), Some(r)) = (beep, beep_spot(game)) {
+        draw_beep_sparkles(if on_map { nearest_copy(r, view_x) } else { r }, strength);
+    }
 
     let player = &game.player;
     let texture = assets.character(player.kind);
@@ -735,6 +743,18 @@ pub fn draw_play(
         let tag_up = tag_space.is_some() && game.usable_in_reach() == Some(Usable::ReturnGate);
         if !tag_up && !keep_words_off.iter().any(|r| r.overlaps(&on_screen)) {
             gate::draw_return_gate_name(text, name, alpha);
+        }
+    }
+    // 안테나 힌트 글 "삐삐" (US-162): 주인공 머리 위. 큰 글·손 닿는 물건 표시·캐기 막대·시민 말풍선과 겹치면 글만 쉰다
+    if let Some(strength) = beep.filter(|_| game.mining_progress().is_none()) {
+        let (x, y) = (r.center().x, feet.y - height - BEEP_ABOVE_HEAD);
+        let bubble = bubble_rect(text, ANTENNA_BEEP_TEXT, x - camera_x, y);
+        let citizen = |x: f32, y: f32| bubble_rect(text, CITIZEN_HELP_TEXT, places::near_view(view_x, x) - camera_x, y);
+        let citizen_talks = on_map && game.citizens.walkers.iter().enumerate().any(|(i, w)| {
+            !w.is_walking() && effects.citizen_talks(i) && citizen(w.rect.center().x, w.rect.y - CITIZEN_BUBBLE_GAP).overlaps(&bubble)
+        });
+        if !citizen_talks && !keep_words_off.iter().chain(&tag_space).any(|r| r.overlaps(&bubble)) {
+            draw_bubble(text, ANTENNA_BEEP_TEXT, x, y, camera_x, strength);
         }
     }
     if show_tag {

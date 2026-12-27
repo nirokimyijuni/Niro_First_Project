@@ -79,6 +79,18 @@ impl HatArt {
         textures
     }
 
+    /// 아직 안 만든 합친 그림을 한 장(무기 하나)만 만든다. 감투를 산 뒤 상점 창이 열려 있는 동안 프레임마다 부른다:
+    /// 느린 폰에서는 한 장에 0.2초쯤 걸려서, 감투를 쓰는 순간에 만들면 놀이가 멈칫한다 (US-162).
+    pub fn prepare_next(&self, kind: CharacterKind) {
+        let next = {
+            let made = self.made.borrow();
+            next_to_make(kind, self.weapons.iter().map(|(w, _)| *w), |k, w| made.iter().any(|(a, b, _)| (*a, *b) == (k, w)))
+        };
+        if let Some(weapon) = next {
+            self.textures(kind, weapon);
+        }
+    }
+
     /// 감투를 쓴 주인공. `weapon`은 손에 보일 무기 (휘두르는 중이면 맨손). `tint`의 투명도에 `HIDDEN_ALPHA`를 곱한다 (맞은 뒤 깜박임도 보이게).
     pub fn draw(&self, kind: CharacterKind, weapon: Weapon, feet: Vec2, facing: Facing, pose: Pose, tint: Color) {
         let [body, rim] = self.textures(kind, weapon);
@@ -94,6 +106,11 @@ impl HatArt {
         draw_texture_ex(&rim, corner.x, corner.y, Color { a: tint.a * RIM_ALPHA, ..RIM_COLOR }, params.clone());
         draw_texture_ex(&body, corner.x, corner.y, Color { a: tint.a * HIDDEN_ALPHA, ..tint }, params);
     }
+}
+
+/// 맨손과 `weapons` 가운데 아직 안 만든 첫 무기.
+fn next_to_make(kind: CharacterKind, weapons: impl Iterator<Item = Weapon>, made: impl Fn(CharacterKind, Weapon) -> bool) -> Option<Weapon> {
+    std::iter::once(Weapon::Hands).chain(weapons).find(|w| !made(kind, *w))
 }
 
 /// 그림(`source` 줄·칸)을 게임 좌표 네모 `to`에 겹쳐 그린다.
@@ -215,6 +232,20 @@ mod tests {
 
     fn plain(w: u16, h: u16, color: Color) -> Image {
         Image::gen_image_color(w, h, color)
+    }
+
+    #[test]
+    fn hat_pictures_are_prepared_one_by_one_and_then_it_stops() {
+        let weapons = [Weapon::Sword, Weapon::DokkaebiClub];
+        let mut made = Vec::new();
+        for _ in 0..3 {
+            let next = next_to_make(CharacterKind::Ellie, weapons.into_iter(), |k, w| made.contains(&(k, w))).expect("아직 남았다");
+            made.push((CharacterKind::Ellie, next));
+        }
+        assert_eq!(made.iter().map(|(_, w)| *w).collect::<Vec<_>>(), [Weapon::Hands, Weapon::Sword, Weapon::DokkaebiClub]);
+        assert_eq!(next_to_make(CharacterKind::Ellie, weapons.into_iter(), |k, w| made.contains(&(k, w))), None);
+        // 다른 캐릭터로 새 판을 하면 다시 만든다
+        assert_eq!(next_to_make(CharacterKind::Niro, weapons.into_iter(), |k, w| made.contains(&(k, w))), Some(Weapon::Hands));
     }
 
     fn at(image: &Image, game: Vec2) -> Color {

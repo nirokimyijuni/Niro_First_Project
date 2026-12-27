@@ -198,6 +198,11 @@ fn update_with_time_scale(game: &mut Game, input: &PlayerInput, dt: f32, time_sc
     game.update_with_time_scale(input, dt, time_scale)
 }
 
+/// 게임 화면을 덮는 창이 하나라도 열려 있는지.
+fn window_is_up(game: &Game, paused: bool, bag_open: bool, help_open: bool, qa_open: bool) -> bool {
+    game.math.is_open() || game.crafting.is_open() || game.shop.is_open() || paused || bag_open || help_open || qa_open
+}
+
 /// 지금 보이는 폰 버튼들: 공격, 바꾸기(무기), 캐기(쓸 것), 큐브(몬스터 세계에서 가졌을 때).
 fn buttons_now(game: &Game) -> Vec<TouchButton> {
     let mut buttons = play_buttons_with_mine(game.can_switch(), mine_button_label(game).is_some());
@@ -207,7 +212,7 @@ fn buttons_now(game: &Game) -> Vec<TouchButton> {
     buttons
 }
 
-/// 몬스터 세계에 갈 수 있거나 가 있는지: 그 음악은 이때부터 받는다. 안테나가 없는 일반 플레이는 받지 않는다 (REVIEW-039 2번).
+/// 몬스터 세계에 갈 수 있거나 가 있는지: 그 음악은 이때부터 받는다. 안테나를 아직 못 찾았으면 받지 않는다 (REVIEW-039 2번).
 fn may_go_to_monster_world(game: &Game) -> bool {
     game.gathering.bag.has_antenna || game.gate_here().is_some() || game.is_in_monster_world()
 }
@@ -379,6 +384,7 @@ async fn main() {
     // 시작 화면 (US-109): 글꼴만 먼저 받고, Now Loading 동안 나머지 그림을 받는다 → "눌러서 시작" → 니로 스튜디오 로고.
     // 게임을 열 때 한 번만 (장면 루프 밖). ?qa에서는 눌러서 시작과 로고를 건너뛴다.
     let (font, font_bytes) = Assets::load_font().await;
+    view::warm::reserve_font_picture(&font);
     let loading = macroquad::experimental::coroutines::start_coroutine(Assets::load_with_font(font.clone(), font_bytes));
     // 소리 (US-112): 파일은 "눌러서 시작"을 누른 뒤에 뒤에서 하나씩 받는다. 첫 화면(Now Loading) 동안은 소리 파일을 받지 않는다.
     // 로고 목소리(US-118)만 작아서 "눌러서 시작" 화면에서 먼저 받는다. 크기는 저장된 설정의 효과음 크기를 따른다 (끄면 0).
@@ -389,6 +395,8 @@ async fn main() {
     audio.start_loading(); // ?qa처럼 누름 없이 넘어온 경우 (두 번째 부름은 아무 일 없다)
     let mut scene = Scene::Title;
     let mut first_frame = true;
+    // 몬스터 세계 글자를 미리 그려 둔 화면 배율 (`view::warm`). 폰을 돌려 배율이 바뀌면 글자 크기도 달라져서 다시 한다
+    let mut warmed_scale = None;
     let mut touch_mode = false;
     // 웹 배포 버전 (타이틀 구석에 작게). 로컬 실행이면 None.
     let version = view::web::game_version();
@@ -935,6 +943,11 @@ async fn main() {
             audio.play_sfx(sfx, sound.effects_volume());
         }
 
+        if let Scene::Play { game, effects, ended, paused, bag, help, .. } = &mut scene {
+            let hidden = ended.is_some() || window_is_up(game, *paused, bag.open, help.is_open(), qa.open);
+            effects.antenna_beep.update(dt, game.antenna_hint().filter(|_| !hidden));
+        }
+
         // 3) 그리기 (960×540 가상 화면)
         letterbox.begin();
         let text = TextPainter::new(&assets.font, letterbox.scale);
@@ -942,7 +955,14 @@ async fn main() {
             Scene::Title => screens::draw_title(&assets, &text, config::GROUND_Y, version.as_deref()),
             Scene::Select { picked } => screens::draw_select(&assets, &text, config::GROUND_Y, *picked),
             Scene::Play { game, fast_forward, ff_by_hand, effects, ended, gathered, shop_view, paused, pause_pick, pause_buddy, bag, help, today_banner, .. } => {
-                let window_up = game.math.is_open() || game.crafting.is_open() || game.shop.is_open() || *paused || bag.open || help.is_open() || qa.open;
+                if warmed_scale.replace(letterbox.scale) != Some(letterbox.scale) {
+                    view::warm::warm_monster_world_words(&text);
+                }
+                // 감투를 샀으면 상점·가방 창이 덮고 있는 동안 감투 쓴 그림을 만들어 둔다 (`HatArt::prepare_next`)
+                if game.shop.hats() > 0 && (game.shop.is_open() || bag.open) {
+                    assets.hat.prepare_next(game.player.kind);
+                }
+                let window_up = window_is_up(game, *paused, bag.open, help.is_open(), qa.open);
                 let today = (!today_banner_held(window_up, gathered.popup_showing(), tips.current())).then_some(&*today_banner);
                 screens::draw_play(&assets, &text, game, fast_forward_now(*fast_forward, *ff_by_hand, game.tutorial.state()), effects, ended.as_ref(), touch_mode, gathered, bag, view::window_tip::bottom(tips.current()), today);
                 if ended.is_none() && game.math.is_open() {

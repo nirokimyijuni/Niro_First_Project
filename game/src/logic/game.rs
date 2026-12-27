@@ -25,7 +25,7 @@ use super::shop::{sell_price, Armor, BuyRow, CantBuy, CantSell, CantUse, Pocket,
 use super::weapon::{Weapon, WeaponEvent, Weapons};
 use super::world::{really_overlaps, shortest_dx, World};
 use crate::config::{
-    ANTENNA_BUTTON_TEXT, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
+    ANTENNA_BUTTON_TEXT, ANTENNA_HINT_RANGE, ANTENNA_IN_NORMAL_PLAY, ANTENNA_QA_DISTANCE, ANTENNA_QA_TRIES, ANTENNA_SIZE,
     DOKKAEBI_COIN_DROP, DOKKAEBI_HAT_QA_COUNT, DOKKAEBI_QA_SPAWN_DISTANCE, PLAYER_CLUB_COINS, GATE_ENTER_BUTTON_TEXT, GATE_FIRST_DAY,
     MONSTER_PLACE_QA_X, MONSTER_WORLD_ARRIVAL_X, MONSTER_WORLD_QA_SECONDS_BEFORE_MORNING, MONSTER_WORLD_RETURN_SAFE_SECONDS,
     CUBE_CATCH_MOST, CUBE_CATCH_RANGE, CUBE_COUNT, CUBE_SEED_MIX, DEV_FAST_FORWARD_SCALE, ENDER_FRUIT_EATEN_IN_MONSTER_WORLD_TEXT,
@@ -1482,7 +1482,7 @@ impl Game {
         self.combat.spawn_dokkaebi(wanted, self.world.ground_y)
     }
 
-    /// 안테나를 켠다: 놓인 자리에 보이고 주울 수 있다. 지금은 `?qa`만 부른다 (US-151).
+    /// 안테나를 켠다: 놓인 자리에 보이고 주울 수 있다. 일반 플레이는 처음부터 켜져 있다 (D136). `?qa`와 시험이 부른다.
     pub fn turn_on_antenna(&mut self) {
         self.antenna_is_on = true;
     }
@@ -1490,13 +1490,32 @@ impl Game {
     /// 주인공이 지금 있는 곳(맵이나 동굴)에 놓인 안테나의 네모. 화면은 이것이 Some일 때만 그린다.
     /// 꺼져 있거나, 이미 주웠거나, 다른 곳에 있으면 None이다.
     pub fn antenna_here(&self) -> Option<Rect> {
-        let antenna = self.antenna.filter(|_| self.antenna_is_on && !self.is_in_monster_world())?;
+        let antenna = self.unpicked_antenna().filter(|_| !self.is_in_monster_world())?;
         ((antenna.place == AntennaPlace::Cave) == self.in_cave).then_some(antenna.rect)
     }
 
     /// 안테나가 어느 구역에 있는지 (지도 US-149가 쓴다). 꺼져 있거나 이미 주웠으면 None이다. 주웠는지는 `gathering.bag.has_antenna`.
     pub fn antenna_place(&self) -> Option<AntennaPlace> {
-        self.antenna.filter(|_| self.antenna_is_on).map(|antenna| antenna.place)
+        self.unpicked_antenna().map(|antenna| antenna.place)
+    }
+
+    /// 켜져 있고 아직 안 주운 안테나. 하나뿐이라 가방에 있으면 맵에는 없다.
+    fn unpicked_antenna(&self) -> Option<Antenna> {
+        self.antenna.filter(|_| self.antenna_is_on && !self.gathering.bag.has_antenna)
+    }
+
+    /// 안 주운 안테나가 얼마나 가까운지 (US-162): 0이면 `ANTENNA_HINT_RANGE` 끝자락, 1이면 바로 앞이다.
+    /// 안테나가 동굴 안에 있고 주인공이 밖이면 동굴 입구까지의 거리로 센다 (밤에도 같다).
+    /// 멀거나, 주웠거나, 꺼져 있거나, 몬스터 세계에 있거나, 주인공만 동굴 안에 있으면 None이다.
+    pub fn antenna_hint(&self) -> Option<f32> {
+        let in_the_cave = self.antenna_place()? == AntennaPlace::Cave;
+        let target = if in_the_cave && !self.in_cave && !self.is_in_monster_world() {
+            self.world.cave_entrance()?
+        } else {
+            self.antenna_here()?
+        };
+        let away = shortest_dx(self.player.rect().center().x, target.center().x).abs();
+        (away <= ANTENNA_HINT_RANGE).then_some(1.0 - away / ANTENNA_HINT_RANGE)
     }
 
     /// 안테나가 가방에 들어오고 맵에서 사라진다.

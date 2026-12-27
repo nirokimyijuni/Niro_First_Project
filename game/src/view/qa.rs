@@ -626,7 +626,7 @@ mod tests {
         let mut said = Vec::new();
         for seed in 1..=60 {
             let mut g = Game::new(CharacterKind::Niro, seed);
-            assert!(g.antenna_here().is_none() && g.antenna_place().is_none(), "누르기 전에는 안 보인다");
+            assert!(g.antenna_place().is_some(), "일반 플레이처럼 처음부터 있다 (D136)");
             assert!(apply(&mut g, QaAction::AntennaOn).is_none());
             let words = message_after(&g, QaAction::AntennaOn).expect("어느 곳인지 글");
             assert_eq!(words == "안테나: 동굴 안", g.antenna_here().is_none(), "동굴에 있으면 맵에는 안 보인다");

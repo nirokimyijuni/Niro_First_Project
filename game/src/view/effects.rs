@@ -18,7 +18,7 @@ use super::text::{TextPainter, TEXT_ABOVE, TEXT_BELOW};
 use super::touch::draw_star;
 use super::upgrade::keep_words;
 use crate::config::{
-    ANTENNA_FOUND_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, CUBE_MINED_TEXT, DIAMOND_PICKAXE_GONE_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, HOT_SEA_TEXT, MISS_FOUND_TEXT, MONSTER_PLACE_ENTERED_TEXTS, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE, RETURN_GATE_OPENED_TEXT,
+    ANTENNA_FOUND_TEXT, ANTENNA_HOW_TEXT, CAR_OFF_TEXT, CITIZEN_POP_TEXT, CITIZEN_TALK_SHARE, CUBE_CAUGHT_TEXT, CUBE_MINED_TEXT, DIAMOND_PICKAXE_GONE_TEXT, DIA_RARELITE_ARMOR_GOT_TEXT, ENDER_FRUIT_ALREADY_EATEN_TEXT, GATE_OPENED_TEXT, HOT_SEA_TEXT, MISS_FOUND_TEXT, MONSTER_PLACE_ENTERED_TEXTS, MONSTER_WORLD_WORDS_SECONDS, ORES_LEFT_IN_BAG_TEXT, POISON_RANGE, RETURN_GATE_OPENED_TEXT,
     DOKKAEBI_DEFEATED_TEXT, DOKKAEBI_HELLO_TEXT, SKELETON_DODGE_TEXT, ZOMBIE_APPEAR_TEXT,
 };
 use crate::logic::game::{ItemEvent, SlamPower};
@@ -252,6 +252,8 @@ pub struct Effects {
     pub hello: Hello,
     /// 큐브로 빨려 드는 도깨비와 주운 광석 글 (US-155·158, `view::cube`)
     pub cube: CubeView,
+    /// 안테나 힌트 "삐삐" (US-162, `view::antenna`). 창이 열리면 숨어야 해서 main이 따로 `update`한다
+    pub antenna_beep: super::antenna::AntennaBeep,
 }
 
 impl Effects {
@@ -437,10 +439,11 @@ impl Effects {
         self.show_message(MISS_FOUND_TEXT);
     }
 
-    /// 안테나를 주웠다 (US-151): 별이 퍼지고 "안테나를 찾았어요!"
+    /// 안테나를 주웠다 (US-151): 별이 퍼지고 "안테나를 찾았어요!", 이어서 어떻게 쓰는지 (US-162)
     pub fn on_antenna_found(&mut self, at: Vec2) {
         self.burst(BurstKind::Found, at);
         self.show_message(ANTENNA_FOUND_TEXT);
+        self.next_messages.push_back(Message::high(ANTENNA_HOW_TEXT, MONSTER_WORLD_WORDS_SECONDS));
     }
 
     /// 저승문이 열렸다 (US-152): 문이 서서히 나타나고 별이 퍼지고 "저승문이 열렸어요!"
@@ -873,6 +876,12 @@ fn block_rect(b: &BigBlock, top: f32, scale: f32) -> Rect {
 
 fn hits(blocks: &[BigBlock], placed: &(Vec<f32>, f32), clear: Rect) -> bool {
     blocks.iter().zip(&placed.0).any(|(b, t)| block_rect(b, *t, placed.1).overlaps(&clear))
+}
+
+/// `draw_bubble`이 차지하는 네모 (`x`는 화면 좌표, 가장자리에서 당겨지기 전).
+pub fn bubble_rect(text: &TextPainter, message: &str, x: f32, bottom_y: f32) -> Rect {
+    let w = text.width(message, BUBBLE_TEXT) + BUBBLE_PAD * 2.0;
+    Rect::new(x - w / 2.0, bottom_y - BUBBLE_TAIL - BUBBLE_HEIGHT, w, BUBBLE_TAIL + BUBBLE_HEIGHT)
 }
 
 /// 말풍선 하나. 꼬리 끝이 (`x`, `bottom_y`)를 가리키고, 몸은 화면 안으로 당겨진다. 맵 좌표로 그린다.
@@ -1443,13 +1452,16 @@ mod tests {
     }
 
     #[test]
-    fn antenna_found_sparkles_with_words_then_goes_away() {
+    fn antenna_found_sparkles_then_tells_how_to_use_it_once() {
         let mut e = Effects::new();
         e.on_antenna_found(vec2(300.0, 396.0));
         assert_eq!(e.message(), Some(ANTENNA_FOUND_TEXT));
         assert!(e.bursts.iter().any(|b| b.kind == BurstKind::Found && b.at == vec2(300.0, 396.0)));
         e.update(MESSAGE_SECONDS.max(BURST_SECONDS) + 0.1);
-        assert!(e.bursts.is_empty() && e.message().is_none());
+        assert!(e.bursts.is_empty());
+        assert_eq!(e.message(), Some(ANTENNA_HOW_TEXT), "찾았다는 글이 끝난 뒤 이어서 (US-162)");
+        e.update(MONSTER_WORLD_WORDS_SECONDS + 0.1);
+        assert!(e.message().is_none(), "한 번만");
     }
 
     #[test]

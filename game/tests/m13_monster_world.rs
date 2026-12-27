@@ -178,7 +178,7 @@ fn no_open_gate_no_way_in() {
     stand_at(&mut g, 700.0);
     press_use(&mut g);
     assert!(!g.is_in_monster_world(), "멀면 안 들어간다");
-    // 일반 플레이처럼 안테나가 없으면 온 맵을 다니며 눌러도 들어갈 수 없다
+    // 안테나를 써서 문을 열지 않으면 온 맵을 다니며 눌러도 들어갈 수 없다 (D136: 일반 플레이라 다니다 안테나를 주울 수는 있다)
     let mut g = new_game(1);
     g.clock.update(DAY_SECONDS + NIGHT_SECONDS + DAY_SECONDS + 1.0);
     for step in 0..(MAP_WIDTH / 40.0) as usize {

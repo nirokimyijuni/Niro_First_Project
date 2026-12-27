@@ -261,16 +261,18 @@ fn antenna_stays_in_the_bag_through_shop_crafting_and_slam() {
 
 // ---- 켜고 끄기, 시험용으로 앞에 놓기 ----
 
+/// D136 (US-162, 부모님 결정 2026-12-27): 일반 플레이에서도 처음부터 안테나가 있다. 전에는 "일반 플레이에는 없다"를 보던 시험이다.
 #[test]
-fn normal_play_has_no_antenna_yet() {
+fn normal_play_has_the_antenna_from_the_start() {
     for place in AntennaPlace::ALL {
         let seed = seed_with(place);
         let mut g = new_game(seed);
-        go_to_antenna(&mut g, seed);
-        assert_eq!((g.antenna_here(), g.antenna_place()), (None, None));
-        assert_ne!(g.usable_in_reach(), Some(Usable::Antenna));
+        assert_eq!(g.antenna_place(), Some(place));
+        let antenna = go_to_antenna(&mut g, seed);
+        assert_eq!(g.antenna_here(), Some(antenna.rect));
+        assert_eq!(g.usable_in_reach(), Some(Usable::Antenna));
         tap(&mut g);
-        assert!(!g.gathering.bag.has_antenna, "{place:?}");
+        assert!(g.gathering.bag.has_antenna, "{place:?}");
     }
 }
 
@@ -300,6 +302,57 @@ fn qa_puts_the_antenna_in_front_and_it_can_be_picked() {
     g.player.facing = Facing::Right;
     g.put_antenna_in_front_of_player();
     assert_eq!(g.antenna_here().unwrap().center().x, g.player.rect().center().x - ANTENNA_QA_DISTANCE, "앞이 바위라 뒤에 놓인다");
+}
+
+// ---- 가까이에 있다는 힌트 (US-162, D136) ----
+
+/// 몸 가운데를 `x`에 세우고 잰 힌트.
+fn hint_at(g: &mut Game, x: f32) -> Option<f32> {
+    g.player.pos.x = x - PLAYER_WIDTH / 2.0;
+    g.antenna_hint()
+}
+
+#[test]
+fn the_hint_grows_from_zero_to_one_as_the_player_comes_closer() {
+    for place in AntennaPlace::ALL {
+        let mut g = new_game(seed_with(place));
+        // 동굴에 있으면 밖에서는 동굴 입구까지의 거리다
+        let x = if place == AntennaPlace::Cave { CAVE_ENTRANCE_X } else { g.antenna_here().unwrap().center().x };
+        for side in [-1.0, 1.0] {
+            for (away, wanted) in [(0.0, 1.0), (0.25, 0.75), (0.5, 0.5), (0.99, 0.01)] {
+                // 맵은 옆으로 이어져서 이음매 너머도 가깝다
+                let hint = hint_at(&mut g, (x + side * away * ANTENNA_HINT_RANGE).rem_euclid(MAP_WIDTH)).unwrap();
+                assert!((hint - wanted).abs() < 0.001, "{place:?} {away}: {hint}");
+            }
+            assert_eq!(hint_at(&mut g, (x + side * (ANTENNA_HINT_RANGE + 1.0)).rem_euclid(MAP_WIDTH)), None, "{place:?}: 멀다");
+        }
+    }
+}
+
+#[test]
+fn inside_the_cave_the_hint_is_only_for_the_antenna_there() {
+    let mut g = new_game(seed_with(AntennaPlace::Cave));
+    g.in_cave = true;
+    let x = g.antenna_here().unwrap().center().x;
+    assert_eq!(hint_at(&mut g, x), Some(1.0));
+    let mut g = new_game(seed_with(AntennaPlace::Volcano));
+    g.in_cave = true;
+    for x in 0..SCREEN_WIDTH as i32 {
+        assert_eq!(hint_at(&mut g, x as f32), None, "안테나는 밖에 있다");
+    }
+}
+
+#[test]
+fn there_is_no_hint_after_picking() {
+    for place in AntennaPlace::ALL {
+        let seed = seed_with(place);
+        let mut g = new_game(seed);
+        go_to_antenna(&mut g, seed);
+        assert!(g.antenna_hint().is_some());
+        tap(&mut g);
+        assert!(g.gathering.bag.has_antenna);
+        assert_eq!(g.antenna_hint(), None, "{place:?}: 주웠다");
+    }
 }
 
 // ---- 전과 같은 랜덤 ----
